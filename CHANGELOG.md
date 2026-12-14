@@ -2,6 +2,12 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [Unreleased] (Beta)
+### Changed
+- Marked package & repository explicitly as **Public Beta** in `README.md`, `package.json`, and `CONTRIBUTING.md`.
+- Configured GitHub Actions release pipeline to automatically publish SemVer prerelease tags (e.g., `v*-beta.N`) as GitHub **Pre-releases** alongside `vpm/index.json` updates.
+- Adopted Pull Request workflow targeting `main` for review before publishing beta builds.
+
 ## [1.1.2] - 2026-12-14
 ### Fixed
 - **Deleted folders/items showing up on first Play Mode entry:** Deleting any built slot or sub-menu folder now immediately prunes stale `VRCExpressionsMenu` controls, deletes orphaned `Menus/Menu_*.asset` files, updates avatar parameters, and flushes saved assets cleanly before Play Mode / Gesture Manager starts (instead of running mid-transition), eliminating ghost items that previously vanished only after re-entering Play Mode.
