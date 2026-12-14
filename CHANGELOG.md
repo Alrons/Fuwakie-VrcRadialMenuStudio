@@ -2,6 +2,14 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.1.1] - 2026-12-14
+### Added
+- **Official VPM Repository (`vpm/index.json`) for VRChat Creator Companion (VCC) & ALCOM:** Testers and users can now add the repository directly in VCC / ALCOM and receive automatic updates.
+- Automated `vpm/index.json` publishing in GitHub Actions release workflow with SHA-256 verification.
+
+### Fixed
+- Made `Modular Avatar` optional in `vpmDependencies` (only `com.vrchat.avatars >= 3.5.0` is strictly required) so VCC / ALCOM installs cleanly even without extra third-party repositories added.
+
 ## [1.1.0] - 2026-12-14
 ### Added
 - **Split Save / Cancel wheel center:** When unsaved edits exist, the center button splits horizontally into **Save (top 75%)** and **Cancel (bottom 25%)**, allowing instant rollback of accidental changes without rebuilding.

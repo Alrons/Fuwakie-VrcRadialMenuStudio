@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Package UPM/VPM Archive
         id: pkg
@@ -24,11 +26,62 @@ jobs:
           ARCHIVE="com.alrons.fuwakie.radial-menu-studio-${VERSION}.zip"
           mkdir -p dist
           (cd "${PKG_DIR}" && zip -r "../../dist/${ARCHIVE}" .)
+          SHA256=$(sha256sum "dist/${ARCHIVE}" | awk '{print $1}')
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "archive=${ARCHIVE}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/${{ steps.pkg.outputs.archive }}
           generate_release_notes: true
+
+      - name: Update VPM Repository Listing (vpm/index.json)
+        env:
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
+          PKG_ARCHIVE: ${{ steps.pkg.outputs.archive }}
+          PKG_SHA256: ${{ steps.pkg.outputs.sha256 }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          PKG_JSON_COPY="/tmp/released-package.json"
+          cp "Packages/com.alrons.fuwakie.radial-menu-studio/package.json" "${PKG_JSON_COPY}"
+          git fetch origin main
+          git checkout -B main origin/main
+          node -e '
+            const fs = require("fs");
+            const indexPath = "vpm/index.json";
+            const pkg = JSON.parse(fs.readFileSync("/tmp/released-package.json", "utf8"));
+            let repo;
+            if (fs.existsSync(indexPath)) {
+              repo = JSON.parse(fs.readFileSync(indexPath, "utf8"));
+            } else {
+              repo = {
+                name: "Fuwakie VRC Tools",
+                id: "com.alrons.fuwakie.vpm",
+                url: "https://raw.githubusercontent.com/Alrons/Fuwakie-VrcRadialMenuStudio/main/vpm/index.json",
+                author: "Alrons",
+                packages: {}
+              };
+            }
+            repo.packages = repo.packages || {};
+            repo.packages[pkg.name] = repo.packages[pkg.name] || { versions: {} };
+            repo.packages[pkg.name].versions = repo.packages[pkg.name].versions || {};
+            const tag = process.env.TAG_NAME && process.env.TAG_NAME.startsWith("v")
+              ? process.env.TAG_NAME
+              : `v${process.env.PKG_VERSION}`;
+            repo.packages[pkg.name].versions[pkg.version] = {
+              ...pkg,
+              url: `https://github.com/Alrons/Fuwakie-VrcRadialMenuStudio/releases/download/${tag}/${process.env.PKG_ARCHIVE}`,
+              zipSHA256: process.env.PKG_SHA256
+            };
+            fs.mkdirSync("vpm", { recursive: true });
+            fs.writeFileSync(indexPath, JSON.stringify(repo, null, 2) + "\n", "utf8");
+          '
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add vpm/index.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(vpm): publish v${PKG_VERSION} to vpm/index.json [skip ci]"
+            git push origin main
+          fi

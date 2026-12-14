@@ -79,7 +79,17 @@ Fuwakie-VrcRadialMenuStudio/
 
 ## Installation
 
-### Option 1: Git URL via Unity Package Manager (UPM / VCC)
+### Option 1 (Recommended): VRChat Creator Companion (VCC) / ALCOM
+1. Open **VCC** or **ALCOM** → **Settings** → **Packages** → **Add Repository**.
+2. Paste this VPM repository URL:
+   ```text
+   https://raw.githubusercontent.com/Alrons/Fuwakie-VrcRadialMenuStudio/main/vpm/index.json
+   ```
+   *(Or click one-click link: [Add to VCC / ALCOM](vcc://vpm/addRepo?url=https%3A%2F%2Fraw.githubusercontent.com%2FAlrons%2FFuwakie-VrcRadialMenuStudio%2Fmain%2Fvpm%2Findex.json))*
+3. Open your avatar project in VCC / ALCOM and install **Fuwakie VRC Radial Menu Studio** (future updates will appear automatically).
+
+### Option 2: Unity Package Manager (UPM Git URL)
+> **Note:** This URL is for Unity's built-in Package Manager only — do **not** paste `.git` URLs into VCC / ALCOM.
 1. Open Unity (`Window -> Package Manager`).
 2. Click `+ -> Add package from git URL...`.
 3. Paste:
@@ -87,9 +97,9 @@ Fuwakie-VrcRadialMenuStudio/
    https://github.com/Alrons/Fuwakie-VrcRadialMenuStudio.git?path=/Packages/com.alrons.fuwakie.radial-menu-studio
    ```
 
-### Option 2: `.unitypackage` / `.zip` Release
-1. Download the latest release from [**GitHub Releases**](../../releases).
-2. Extract into your Unity project's `Packages/` folder (or import `.unitypackage` into `Assets/`).
+### Option 3: Manual ZIP Release
+1. Download the latest `.zip` from [**GitHub Releases**](../../releases).
+2. Extract into your Unity project's `Packages/com.alrons.fuwakie.radial-menu-studio/` folder.
 
 ---
 
