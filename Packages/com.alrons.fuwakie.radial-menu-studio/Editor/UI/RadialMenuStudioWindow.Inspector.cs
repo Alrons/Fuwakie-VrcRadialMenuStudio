@@ -538,6 +538,15 @@ namespace VrcRadialMenuStudio
                 node.isSaved = false;
             }
 
+            if (avatarRoot != null && node.targetObjects.Any(g => g != null && (g == avatarRoot || !g.transform.IsChildOf(avatarRoot.transform))))
+            {
+                EditorGUILayout.HelpBox(
+                    L("One or more objects do not belong to this avatar's Scene Hierarchy (or a Project prefab was dropped instead of a scene object) — those objects will be skipped during build.",
+                      "Один или несколько объектов не находятся в иерархии этого аватара на сцене (возможно, перетащен префаб из Project вместо объекта из Hierarchy) — они не будут переключаться при сборке.",
+                      "アバター階層外のオブジェクトが含まれています（ProjectのプレハブではなくHierarchy上のオブジェクトを指定してください）。"),
+                    MessageType.Error);
+            }
+
             bool parentIsOutfitFolder = CurrentFolder != null && CurrentFolder.folderMode == RadialFolderMode.Outfits;
             if (!parentIsOutfitFolder)
             {
@@ -2617,6 +2626,11 @@ namespace VrcRadialMenuStudio
             RestoreMaterialVariantPreviews();
             VrcRadialMenuBuilder.RestoreBaseMaterialsOnScene(avatarRoot, n);
             bool wasInVrcMenu = n.nativeSourceMenuAsset != null && n.nativeControlIndex >= 0;
+            bool wasBuilt = wasInVrcMenu || n.isSaved || n.folderMenuAsset != null || !string.IsNullOrEmpty(n.resolvedParamName);
+            ScriptableObject deletedSubMenu = n.folderMenuAsset;
+            string deletedParam = n.ActiveParameterName;
+            ScriptableObject parentMenuAsset = CurrentFolder?.folderMenuAsset;
+
             if (wasInVrcMenu)
             {
                 Undo.RecordObject(n.nativeSourceMenuAsset, "Delete Studio Control from VRCExpressionsMenu");
@@ -2627,6 +2641,41 @@ namespace VrcRadialMenuStudio
                     ctrls.DeleteArrayElementAtIndex(n.nativeControlIndex);
                     so.ApplyModifiedProperties();
                     EditorUtility.SetDirty(n.nativeSourceMenuAsset);
+                }
+            }
+            else if (parentMenuAsset != null && (deletedSubMenu != null || !string.IsNullOrEmpty(deletedParam)))
+            {
+                var soParent = new SerializedObject(parentMenuAsset);
+                var ctrls = soParent.FindProperty("controls");
+                if (ctrls != null && ctrls.isArray)
+                {
+                    bool removedAny = false;
+                    for (int i = ctrls.arraySize - 1; i >= 0; i--)
+                    {
+                        var el = ctrls.GetArrayElementAtIndex(i);
+                        int cType = el.FindPropertyRelative("type")?.intValue ?? 0;
+                        var sm = el.FindPropertyRelative("subMenu")?.objectReferenceValue as ScriptableObject;
+                        string ep = el.FindPropertyRelative("parameter")?.FindPropertyRelative("name")?.stringValue ?? string.Empty;
+                        var sp = el.FindPropertyRelative("subParameters");
+                        string esp = (sp != null && sp.isArray && sp.arraySize > 0)
+                            ? (sp.GetArrayElementAtIndex(0).FindPropertyRelative("name")?.stringValue ?? string.Empty)
+                            : string.Empty;
+
+                        bool matchFolder = deletedSubMenu != null && cType == 103 && sm == deletedSubMenu;
+                        bool matchParam = !string.IsNullOrEmpty(deletedParam) &&
+                            (string.Equals(ep, deletedParam, StringComparison.Ordinal) ||
+                             string.Equals(esp, deletedParam, StringComparison.Ordinal));
+                        if (matchFolder || matchParam)
+                        {
+                            ctrls.DeleteArrayElementAtIndex(i);
+                            removedAny = true;
+                        }
+                    }
+                    if (removedAny)
+                    {
+                        soParent.ApplyModifiedProperties();
+                        EditorUtility.SetDirty(parentMenuAsset);
+                    }
                 }
             }
 
@@ -2661,10 +2710,13 @@ namespace VrcRadialMenuStudio
             n.outfitGroupValue = 0;
             n.isDefaultFallbackInFolder = false;
             n.nativeSourceMenuAsset = null;
+            n.nativeSubMenuAsset = null;
+            n.folderMenuAsset = null;
+            if (n.children != null) n.children.Clear();
             n.nativeControlIndex = -1;
             n.isSaved = false;
 
-            if (wasInVrcMenu && avatarRoot != null)
+            if (wasBuilt && avatarRoot != null)
             {
                 ExecuteBuild(keepSelection: false);
             }

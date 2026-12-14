@@ -101,7 +101,8 @@ namespace VrcRadialMenuStudio
             List<GameObject> activeObjs,
             List<GameObject> allFolderObjs,
             List<RadialBlendShapeRule> activeBsRules,
-            List<RadialBlendShapeRule> allFolderBsRules)
+            List<RadialBlendShapeRule> allFolderBsRules,
+            HashSet<GameObject> forceOffObjs = null)
         {
             var clip = new AnimationClip { name = clipName, frameRate = 60f };
             var activeSet = activeObjs != null ? new HashSet<GameObject>(activeObjs.Where(g => g != null)) : new HashSet<GameObject>();
@@ -111,7 +112,8 @@ namespace VrcRadialMenuStudio
                 foreach (var go in allFolderObjs.Where(g => g != null && g != avatarRoot && g.transform.IsChildOf(avatarRoot.transform)).Distinct())
                 {
                     string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(activeSet.Contains(go) ? 1f : 0f));
+                    bool isOn = activeSet.Contains(go) && (forceOffObjs == null || !forceOffObjs.Contains(go));
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(isOn ? 1f : 0f));
                 }
             }
 

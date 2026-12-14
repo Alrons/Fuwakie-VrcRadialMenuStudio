@@ -2,6 +2,12 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.1.2] - 2026-12-14
+### Fixed
+- **Deleted folders/items showing up on first Play Mode entry:** Deleting any built slot or sub-menu folder now immediately prunes stale `VRCExpressionsMenu` controls, deletes orphaned `Menus/Menu_*.asset` files, updates avatar parameters, and flushes saved assets cleanly before Play Mode / Gesture Manager starts (instead of running mid-transition), eliminating ghost items that previously vanished only after re-entering Play Mode.
+- **Basic Dissolve Lite timing on small accessories:** Fixed `SkinnedMeshRenderer.BakeMesh(..., true)` double-scaling in world bounds calculation, replaced oversized fixed vertical padding with height-proportional padding, and properly scaled lilToon/Poiyomi edge width, noise strength, and seam offset to small accessory bounds so small items dissolve evenly from 0% to 100% without late starts or early cutoffs.
+- **Per-object `OFF` states & FX priority:** Studio's Modular Avatar FX installer now merges with elevated `layerPriority = 50` (overriding default-priority avatar toggles cleanly), supports per-object `OFF` states in Outfits folders and existing VRChat controls, uses unique parameter-based clip names to prevent filename collisions, warns immediately if a non-hierarchy Prefab asset is dropped into Target Objects, and falls back directly to an isolated `VRCAvatarDescriptor` FX controller if neither Modular Avatar nor VRCFury is present.
+
 ## [1.1.1] - 2026-12-14
 ### Added
 - **Official VPM Repository (`vpm/index.json`) for VRChat Creator Companion (VCC) & ALCOM:** Testers and users can now add the repository directly in VCC / ALCOM and receive automatic updates.

@@ -397,7 +397,8 @@ namespace VrcRadialMenuStudio
                 var soM = new SerializedObject(merge);
                 if (soM.FindProperty("animator") != null) soM.FindProperty("animator").objectReferenceValue = fxCtrl;
                 if (soM.FindProperty("layerType") != null) soM.FindProperty("layerType").intValue = 5; // FX
-                if (soM.FindProperty("pathMode") != null) soM.FindProperty("pathMode").intValue = 1; // Relative
+                if (soM.FindProperty("pathMode") != null) soM.FindProperty("pathMode").intValue = 1; // Absolute
+                if (soM.FindProperty("layerPriority") != null) soM.FindProperty("layerPriority").intValue = 50;
                 if (soM.FindProperty("matchAvatarWriteDefaults") != null) soM.FindProperty("matchAvatarWriteDefaults").boolValue = true;
                 soM.ApplyModifiedPropertiesWithoutUndo();
 
@@ -525,7 +526,224 @@ namespace VrcRadialMenuStudio
 
                 so.ApplyModifiedPropertiesWithoutUndo();
                 EditorUtility.SetDirty(comp);
+                return;
             }
+
+            // Fallback если ни Modular Avatar, ни VRCFury не установлены: клонируем и дополняем FX-контроллер на VRCAvatarDescriptor
+            InstallDirectOnAvatarDescriptor(avatarRoot, fxCtrl);
+        }
+
+        private static void InstallDirectOnAvatarDescriptor(GameObject avatarRoot, AnimatorController fxCtrl)
+        {
+            if (avatarRoot == null || fxCtrl == null) return;
+            Component desc = null;
+            foreach (var c in avatarRoot.GetComponents<Component>())
+            {
+                if (c != null && c.GetType().Name == "VRCAvatarDescriptor") { desc = c; break; }
+            }
+            if (desc == null) return;
+
+            var soDesc = new SerializedObject(desc);
+            var layersProp = soDesc.FindProperty("baseAnimationLayers");
+            if (layersProp == null || !layersProp.isArray) return;
+
+            SerializedProperty fxLayerElem = null;
+            for (int i = 0; i < layersProp.arraySize; i++)
+            {
+                var el = layersProp.GetArrayElementAtIndex(i);
+                var typeP = el.FindPropertyRelative("type");
+                if (typeP != null && typeP.intValue == 5) // FX
+                {
+                    fxLayerElem = el;
+                    break;
+                }
+            }
+            if (fxLayerElem == null) return;
+
+            string fxAssetPath = AssetDatabase.GetAssetPath(fxCtrl);
+            string avFolder = string.IsNullOrEmpty(fxAssetPath)
+                ? "Assets/VrcRadialMenuStudio"
+                : Path.GetDirectoryName(fxAssetPath)?.Replace('\\', '/');
+            string combinedPath = $"{avFolder}/VrcRadialStudio_AvatarFX.controller";
+
+            var curFx = fxLayerElem.FindPropertyRelative("animatorController")?.objectReferenceValue as AnimatorController;
+            var isoFx = AssetDatabase.LoadAssetAtPath<AnimatorController>(combinedPath);
+
+            if (curFx != null && curFx != isoFx)
+            {
+                string curPath = AssetDatabase.GetAssetPath(curFx);
+                if (!string.IsNullOrEmpty(curPath))
+                {
+                    if (isoFx != null) AssetDatabase.DeleteAsset(combinedPath);
+                    AssetDatabase.CopyAsset(curPath, combinedPath);
+                    isoFx = AssetDatabase.LoadAssetAtPath<AnimatorController>(combinedPath);
+                }
+            }
+
+            if (isoFx == null)
+            {
+                isoFx = AnimatorController.CreateAnimatorControllerAtPath(combinedPath);
+                while (isoFx.layers.Length > 0)
+                    isoFx.RemoveLayer(0);
+            }
+
+            for (int i = isoFx.layers.Length - 1; i >= 0; i--)
+            {
+                string ln = isoFx.layers[i]?.name ?? string.Empty;
+                if (ln.StartsWith("Radial", StringComparison.Ordinal) ||
+                    ln.StartsWith("BodyGuard_", StringComparison.Ordinal))
+                {
+                    isoFx.RemoveLayer(i);
+                }
+            }
+
+            foreach (var sp in fxCtrl.parameters)
+            {
+                if (sp == null || string.IsNullOrEmpty(sp.name)) continue;
+                int existingIdx = Array.FindIndex(isoFx.parameters, p => string.Equals(p.name, sp.name, StringComparison.Ordinal));
+                if (existingIdx >= 0) isoFx.RemoveParameter(existingIdx);
+                isoFx.AddParameter(new AnimatorControllerParameter
+                {
+                    name = sp.name,
+                    type = sp.type,
+                    defaultBool = sp.defaultBool,
+                    defaultInt = sp.defaultInt,
+                    defaultFloat = sp.defaultFloat
+                });
+            }
+
+            foreach (var srcLayer in fxCtrl.layers)
+            {
+                if (srcLayer?.stateMachine == null) continue;
+                var clonedSm = CloneStateMachineIntoController(srcLayer.stateMachine, isoFx);
+                isoFx.AddLayer(new AnimatorControllerLayer
+                {
+                    name = srcLayer.name,
+                    defaultWeight = srcLayer.defaultWeight,
+                    avatarMask = srcLayer.avatarMask,
+                    blendingMode = srcLayer.blendingMode,
+                    syncedLayerIndex = srcLayer.syncedLayerIndex,
+                    syncedLayerAffectsTiming = srcLayer.syncedLayerAffectsTiming,
+                    iKPass = srcLayer.iKPass,
+                    stateMachine = clonedSm
+                });
+            }
+
+            EditorUtility.SetDirty(isoFx);
+
+            var customProp = soDesc.FindProperty("customizeAnimationLayers");
+            if (customProp != null) customProp.boolValue = true;
+            fxLayerElem.FindPropertyRelative("isEnabled")?.SetBoolSafe(true);
+            var isDefP = fxLayerElem.FindPropertyRelative("isDefault");
+            if (isDefP != null) isDefP.boolValue = false;
+            var animCtrlP = fxLayerElem.FindPropertyRelative("animatorController");
+            if (animCtrlP != null && animCtrlP.objectReferenceValue != isoFx)
+            {
+                Undo.RecordObject(desc, "Assign Combined FX Controller");
+                animCtrlP.objectReferenceValue = isoFx;
+            }
+            soDesc.ApplyModifiedPropertiesWithoutUndo();
+            PrefabUtility.RecordPrefabInstancePropertyModifications(desc);
+            EditorUtility.SetDirty(desc);
+        }
+
+        private static AnimatorStateMachine CloneStateMachineIntoController(AnimatorStateMachine srcSm, AnimatorController targetCtrl)
+        {
+            var dstSm = new AnimatorStateMachine
+            {
+                name = srcSm.name,
+                anyStatePosition = srcSm.anyStatePosition,
+                entryPosition = srcSm.entryPosition,
+                exitPosition = srcSm.exitPosition,
+                parentStateMachinePosition = srcSm.parentStateMachinePosition
+            };
+            AssetDatabase.AddObjectToAsset(dstSm, targetCtrl);
+
+            var stateMap = new Dictionary<AnimatorState, AnimatorState>();
+            foreach (var cs in srcSm.states)
+            {
+                if (cs.state == null) continue;
+                var ns = dstSm.AddState(cs.state.name, cs.position);
+                ns.motion = cs.state.motion;
+                ns.speed = cs.state.speed;
+                ns.cycleOffset = cs.state.cycleOffset;
+                ns.mirror = cs.state.mirror;
+                ns.iKOnFeet = cs.state.iKOnFeet;
+                ns.writeDefaultValues = cs.state.writeDefaultValues;
+                ns.tag = cs.state.tag;
+                ns.speedParameter = cs.state.speedParameter;
+                ns.speedParameterActive = cs.state.speedParameterActive;
+                ns.cycleOffsetParameter = cs.state.cycleOffsetParameter;
+                ns.cycleOffsetParameterActive = cs.state.cycleOffsetParameterActive;
+                ns.mirrorParameter = cs.state.mirrorParameter;
+                ns.mirrorParameterActive = cs.state.mirrorParameterActive;
+                ns.timeParameter = cs.state.timeParameter;
+                ns.timeParameterActive = cs.state.timeParameterActive;
+                foreach (var beh in cs.state.behaviours)
+                {
+                    if (beh == null) continue;
+                    var copyBeh = UnityEngine.Object.Instantiate(beh);
+                    copyBeh.name = beh.name;
+                    AssetDatabase.AddObjectToAsset(copyBeh, targetCtrl);
+                    ns.AddStateMachineBehaviour(copyBeh.GetType());
+                    var added = ns.behaviours.LastOrDefault();
+                    if (added != null) EditorUtility.CopySerialized(copyBeh, added);
+                    UnityEngine.Object.DestroyImmediate(copyBeh, true);
+                }
+                stateMap[cs.state] = ns;
+            }
+
+            if (srcSm.defaultState != null && stateMap.TryGetValue(srcSm.defaultState, out var mappedDef))
+                dstSm.defaultState = mappedDef;
+
+            void CopyTransitionProps(AnimatorStateTransition srcTr, AnimatorStateTransition dstTr)
+            {
+                dstTr.hasExitTime = srcTr.hasExitTime;
+                dstTr.exitTime = srcTr.exitTime;
+                dstTr.hasFixedDuration = srcTr.hasFixedDuration;
+                dstTr.duration = srcTr.duration;
+                dstTr.offset = srcTr.offset;
+                dstTr.interruptionSource = srcTr.interruptionSource;
+                dstTr.orderedInterruption = srcTr.orderedInterruption;
+                dstTr.canTransitionToSelf = srcTr.canTransitionToSelf;
+                dstTr.mute = srcTr.mute;
+                dstTr.solo = srcTr.solo;
+                foreach (var c in srcTr.conditions)
+                    dstTr.AddCondition(c.mode, c.threshold, c.parameter);
+            }
+
+            foreach (var cs in srcSm.states)
+            {
+                if (cs.state == null || !stateMap.TryGetValue(cs.state, out var srcDst)) continue;
+                foreach (var tr in cs.state.transitions)
+                {
+                    if (tr == null) continue;
+                    AnimatorStateTransition newTr = null;
+                    if (tr.isExit)
+                        newTr = srcDst.AddExitTransition();
+                    else if (tr.destinationState != null && stateMap.TryGetValue(tr.destinationState, out var dstSt))
+                        newTr = srcDst.AddTransition(dstSt);
+                    if (newTr != null) CopyTransitionProps(tr, newTr);
+                }
+            }
+
+            foreach (var tr in srcSm.anyStateTransitions)
+            {
+                if (tr == null || tr.destinationState == null) continue;
+                if (stateMap.TryGetValue(tr.destinationState, out var dstSt))
+                {
+                    var newTr = dstSm.AddAnyStateTransition(dstSt);
+                    CopyTransitionProps(tr, newTr);
+                }
+            }
+
+            return dstSm;
+        }
+
+        private static void SetBoolSafe(this SerializedProperty prop, bool v)
+        {
+            if (prop != null && prop.propertyType == SerializedPropertyType.Boolean)
+                prop.boolValue = v;
         }
 
         internal static void RepairOrCleanVrcFuryInstaller(GameObject installerGo)

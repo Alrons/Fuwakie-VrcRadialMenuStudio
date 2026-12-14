@@ -49,7 +49,16 @@ namespace VrcRadialMenuStudio
 
                     if (choice == 0)
                     {
+                        EditorApplication.isPlaying = false;
+                        bool hostSelSave = Selection.activeGameObject != null &&
+                                           Selection.activeGameObject.GetComponent<FuwakieRadialMenuHost>() != null;
+                        EditorPrefs.SetBool(WasHostSelectedKey, hostSelSave);
+                        if (hostSelSave && VrcRadialGestureManagerHost.IsInstalled)
+                            VrcRadialGestureManagerHost.EnsureGestureManagerInScene();
                         VrcRadialMenuStudioWindow.SaveAllOpenStudiosUnsavedChanges();
+                        AssetDatabase.SaveAssets();
+                        EditorApplication.delayCall += () => { EditorApplication.isPlaying = true; };
+                        return;
                     }
                     else if (choice == 1)
                     {
@@ -228,7 +237,8 @@ namespace VrcRadialMenuStudio
                 }
                 EditorPrefs.SetBool("VrcRadialStudio_WasHostSelected_v1", true);
             }
-            EditorApplication.isPlaying = true;
+            AssetDatabase.SaveAssets();
+            EditorApplication.delayCall += () => { EditorApplication.isPlaying = true; };
         }
 
         public static void DisposeEditor()

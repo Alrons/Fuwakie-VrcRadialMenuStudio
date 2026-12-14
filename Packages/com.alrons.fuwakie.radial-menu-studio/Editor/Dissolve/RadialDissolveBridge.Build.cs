@@ -651,9 +651,10 @@ namespace VrcRadialMenuStudio
             if (!string.IsNullOrEmpty(endProp))
                 mat.SetVector(endProp, new Vector4(localBottom.x, localBottom.y, localBottom.z, 0f));
 
-            float worldSweepLen = Mathf.Max(0.25f, Mathf.Abs(sharedTopY - sharedBottomY));
+            float actualWorldSpan = Mathf.Max(0.015f, Mathf.Abs(sharedTopY - sharedBottomY));
+            float worldSweepLen = Mathf.Max(0.25f, actualWorldSpan);
             float localDist = Vector3.Distance(localTop, localBottom);
-            float localPerWorld = Mathf.Clamp(localDist / worldSweepLen, 0.0001f, 10000f);
+            float localPerWorld = Mathf.Clamp(localDist / actualWorldSpan, 0.0001f, 10000f);
 
             Color c1 = preset != null ? preset.edgeColor1 : Color.white;
             Color c2 = preset != null ? preset.edgeColor2 : c1;
@@ -677,22 +678,33 @@ namespace VrcRadialMenuStudio
 
             if (isPoi10Norm)
             {
-                // В Poiyomi 10+ P2P градиент нормирован [0..1] на длину worldSweepLen, а softness приглушает (1 - dissolveAlpha) у края.
-                // Поэтому расширяем EdgeWidth и уменьшаем Softness, чтобы полоса среза на Poiyomi была выразительной и сопоставимой с lilToon.
-                float targetEdgeMeters = Mathf.Clamp(bw * 1.95f, 0.085f, 0.18f);
-                effBw = Mathf.Clamp(targetEdgeMeters / worldSweepLen, 0.055f, 0.24f);
-                float targetSoftMeters = Mathf.Clamp(sf * 0.25f, 0.004f, 0.012f);
-                effSf = Mathf.Clamp(targetSoftMeters / worldSweepLen, 0.003f, 0.018f);
-                float targetNoiseMeters = ns > 0.0001f ? Mathf.Clamp(ns * 1.8f, 0.035f, 0.14f) : 0.045f;
-                effNs = Mathf.Clamp(targetNoiseMeters / worldSweepLen, 0.025f, 0.16f);
+                // В Poiyomi 10+ P2P градиент нормирован [0..1] на длину actualWorldSpan, а для мелких предметов кромка/шум пропорциональны высоте.
+                float targetEdgeMeters = actualWorldSpan >= 0.45f
+                    ? Mathf.Clamp(bw * 1.95f, 0.085f, 0.18f)
+                    : Mathf.Clamp(Mathf.Min(bw * 1.95f, actualWorldSpan * 0.28f), 0.006f, 0.18f);
+                effBw = Mathf.Clamp(targetEdgeMeters / actualWorldSpan, 0.045f, 0.28f);
+                float targetSoftMeters = actualWorldSpan >= 0.45f
+                    ? Mathf.Clamp(sf * 0.25f, 0.004f, 0.012f)
+                    : Mathf.Clamp(Mathf.Min(sf * 0.25f, actualWorldSpan * 0.04f), 0.001f, 0.012f);
+                effSf = Mathf.Clamp(targetSoftMeters / actualWorldSpan, 0.003f, 0.025f);
+                float baseNoise = ns > 0.0001f ? ns * 1.8f : 0.045f;
+                float targetNoiseMeters = actualWorldSpan >= 0.45f
+                    ? Mathf.Clamp(baseNoise, 0.035f, 0.14f)
+                    : Mathf.Clamp(Mathf.Min(baseNoise, actualWorldSpan * 0.14f), 0.003f, 0.14f);
+                effNs = Mathf.Clamp(targetNoiseMeters / actualWorldSpan, 0.020f, 0.16f);
             }
             else
             {
+                float cappedEdgeM = actualWorldSpan >= 0.45f
+                    ? Mathf.Clamp(bw * 2.0f, 0.085f, 0.22f)
+                    : Mathf.Clamp(Mathf.Min(bw * 2.0f, actualWorldSpan * 0.28f), 0.006f, 0.22f);
                 if (hasP2PEdgeLength)
-                    mat.SetFloat("_DissolveP2PEdgeLength", Mathf.Clamp(bw * 2.0f, 0.085f, 0.22f) * localPerWorld);
-                effBw = Mathf.Clamp(bw * 1.85f, 0.065f, 0.20f);
-                effSf = Mathf.Clamp(sf * 0.5f, 0.005f, 0.08f);
-                effNs = Mathf.Clamp((ns > 0.0001f ? ns : 0.035f) * (hasP2PEdgeLength ? localPerWorld : 1f), 0.005f, 100f);
+                    mat.SetFloat("_DissolveP2PEdgeLength", cappedEdgeM * localPerWorld);
+                effBw = Mathf.Clamp(actualWorldSpan >= 0.45f ? Mathf.Clamp(bw * 1.85f, 0.065f, 0.20f) : Mathf.Clamp(cappedEdgeM / worldSweepLen, 0.015f, 0.20f), 0.015f, 0.20f);
+                effSf = Mathf.Clamp(sf * 0.5f, 0.004f, 0.08f);
+                float rawNs = ns > 0.0001f ? ns : 0.035f;
+                float cappedNs = actualWorldSpan >= 0.45f ? rawNs : Mathf.Min(rawNs, actualWorldSpan * 0.14f);
+                effNs = Mathf.Clamp(cappedNs * (hasP2PEdgeLength ? localPerWorld : 1f), 0.002f, 100f);
             }
 
             if (mat.HasProperty("_DissolveP2PClamp"))
@@ -816,17 +828,31 @@ namespace VrcRadialMenuStudio
 
         private static void ProjectWorldYToLilToonRange(Renderer r, GameObject avatarRoot, float worldTopY, float worldBottomY, out float startZ, out float endZ)
         {
+            ProjectWorldYToLilToonRange(r, avatarRoot, worldTopY, worldBottomY, out startZ, out endZ, out _);
+        }
+
+        private static void ProjectWorldYToLilToonRange(Renderer r, GameObject avatarRoot, float worldTopY, float worldBottomY, out float startZ, out float endZ, out Vector3 localDown)
+        {
             startZ = -0.8f; endZ = 0.8f;
+            localDown = Vector3.down;
             if (r == null) return;
             Transform spaceTf = ResolveShaderSpaceTransform(r, avatarRoot) ?? r.transform;
-            Vector3 localDown = spaceTf.InverseTransformDirection(Vector3.down);
-            if (localDown.sqrMagnitude < 1e-6f) localDown = Vector3.down;
-            else localDown.Normalize();
             Vector3 refW = (r.gameObject.activeInHierarchy && r.bounds.size.sqrMagnitude > 1e-6f)
                 ? r.bounds.center
                 : spaceTf.position;
             Vector3 localTop = spaceTf.InverseTransformPoint(new Vector3(refW.x, worldTopY, refW.z));
             Vector3 localBot = spaceTf.InverseTransformPoint(new Vector3(refW.x, worldBottomY, refW.z));
+            Vector3 spanVec = localBot - localTop;
+            if (spanVec.sqrMagnitude >= 1e-8f)
+            {
+                localDown = spanVec.normalized;
+            }
+            else
+            {
+                localDown = spaceTf.InverseTransformDirection(Vector3.down);
+                if (localDown.sqrMagnitude < 1e-6f) localDown = Vector3.down;
+                else localDown.Normalize();
+            }
             float dTop = Vector3.Dot(localTop, localDown);
             float dBot = Vector3.Dot(localBot, localDown);
             startZ = Mathf.Min(dTop, dBot);
@@ -916,22 +942,7 @@ namespace VrcRadialMenuStudio
                     var verts = tempMesh.vertices;
                     if (verts != null && verts.Length > 0)
                     {
-                        Matrix4x4 l2w = smr.transform.localToWorldMatrix;
-                        float bakeMinY = float.MaxValue, bakeMaxY = float.MinValue;
-                        int checkStep = Math.Max(1, verts.Length / 300);
-                        for (int i = 0; i < verts.Length; i += checkStep)
-                        {
-                            float wy = l2w.MultiplyPoint3x4(verts[i]).y;
-                            if (wy < bakeMinY) bakeMinY = wy;
-                            if (wy > bakeMaxY) bakeMaxY = wy;
-                        }
-                        float bakedSpanY = bakeMaxY - bakeMinY;
-                        float realBoundsSpanY = smr.bounds.size.y;
-                        if (bakedSpanY > 4.0f && realBoundsSpanY > 0.02f && realBoundsSpanY < 3.5f)
-                        {
-                            float scaleFix = realBoundsSpanY / bakedSpanY;
-                            l2w = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, smr.transform.lossyScale * scaleFix);
-                        }
+                        Matrix4x4 l2w = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
 
                         if (subMeshIndex >= 0 && subMeshIndex < tempMesh.subMeshCount)
                         {
@@ -1390,29 +1401,33 @@ namespace VrcRadialMenuStudio
 
                 if (lilMat != null)
                 {
-                    ProjectWorldYToLilToonRange(r, avatarRoot, sharedTopY, sharedBottomY, out float startZ, out float endZ);
-                    float pad = Mathf.Max(0.06f, borderWidth + 0.035f);
-                    startZ -= pad;
-                    endZ += pad;
+                    ProjectWorldYToLilToonRange(r, avatarRoot, sharedTopY, sharedBottomY, out float startZ, out float endZ, out Vector3 localDown);
+                    float actualWorldSpan = Mathf.Max(0.015f, Mathf.Abs(sharedTopY - sharedBottomY));
+                    float localSpan = Mathf.Max(1e-5f, endZ - startZ);
+                    float localPerWorld = Mathf.Clamp(localSpan / actualWorldSpan, 1e-4f, 1e4f);
+
+                    float worldBw = Mathf.Clamp(Mathf.Min(borderWidth, actualWorldSpan * 0.30f), 0.005f, 0.25f);
+                    float localBw = worldBw * localPerWorld;
+                    float worldNs = Mathf.Clamp(Mathf.Min(0.035f, actualWorldSpan * 0.14f), 0.002f, 0.08f);
+                    float localNs = worldNs * localPerWorld;
+                    float localPad = Mathf.Clamp(localBw * 0.55f + localNs * 0.6f, localSpan * 0.02f, localSpan * 0.22f);
+                    startZ -= localPad;
+                    endZ += localPad;
 
                     // Для синхронного появления СВЕРХУ ВНИЗ на lilToon: переворачиваем _DissolvePos.xyz при появлении!
-                    Transform spaceTf = ResolveShaderSpaceTransform(r, avatarRoot) ?? r.transform;
-                    Vector3 localDown = spaceTf.InverseTransformDirection(Vector3.down);
-                    if (localDown.sqrMagnitude < 1e-6f) localDown = Vector3.down;
-                    else localDown.Normalize();
                     Vector3 dir = turnOn ? -localDown : localDown;
                     SetConstVec3Curves(clip, rPath, rType, "material._DissolvePos", dir, dur);
 
-                    float bw = Mathf.Clamp(borderWidth, 0.01f, 0.25f);
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, rType, "material._DissolveParams.x"), new AnimationCurve(new Keyframe(0f, 3f), new Keyframe(dur, 3f)));
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, rType, "material._DissolveParams.y"), new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(dur, 1f)));
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, rType, "material._DissolveParams.w"), new AnimationCurve(new Keyframe(0f, bw), new Keyframe(dur, bw)));
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, rType, "material._DissolveParams.w"), new AnimationCurve(new Keyframe(0f, localBw), new Keyframe(dur, localBw)));
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, rType, "material._DissolveNoiseStrength"), new AnimationCurve(new Keyframe(0f, localNs), new Keyframe(dur, localNs)));
 
                     float fromZ = turnOn ? -startZ : startZ;
                     float toZ = turnOn ? -endZ : endZ;
                     if (turnOn && enableSeamOverlap)
                     {
-                        float shift = Mathf.Clamp(seamOffset, -0.25f, 0.25f);
+                        float shift = Mathf.Clamp(seamOffset * localPerWorld, -localSpan * 0.25f, localSpan * 0.25f);
                         fromZ -= shift;
                         toZ -= shift;
                     }

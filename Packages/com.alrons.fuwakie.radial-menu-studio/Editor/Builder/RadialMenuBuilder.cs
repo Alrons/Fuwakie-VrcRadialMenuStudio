@@ -510,12 +510,18 @@ namespace VrcRadialMenuStudio
 
             CollectBuildTargetsRecursive(rootMenu, newItems, outfitFolders, newSliders, existingBsOverrides, resolveHiddenObjectsFunc, rootMenu, outfitFolderFloatNodes);
             AssignUniqueStudioParameterNames(rootMenu);
+            PruneStaleStudioControlsRecursive(rootMenu);
 
             if (newItems.Count == 0 && outfitFolders.Count == 0 && newSliders.Count == 0 && existingBsOverrides.Count == 0)
             {
+                var oldInstaller = avatarRoot.transform.Find("VrcRadialStudio_Installer");
+                if (oldInstaller != null) UnityEngine.Object.DestroyImmediate(oldInstaller.gameObject);
+                SyncIsolatedAvatarExpressionParameters(avatarRoot, avFolder, new List<(string name, string type, float defVal)>());
                 CleanupOrphanedMatSwapClips(clipsFolder, null);
+                CleanupOrphanedStudioMenuAssets(menusFolder, rootMenu);
                 SaveProjectManifest(avatarRoot, avFolder, rootMenu, resolveHiddenObjectsFunc);
                 AssetDatabase.SaveAssets();
+                AssetDatabase.Refresh();
                 return summary;
             }
 
@@ -672,11 +678,11 @@ namespace VrcRadialMenuStudio
                 for (int i = 0; i < newItems.Count; i++)
                 {
                     var a = newItems[i].node;
-                    if (a.transitionMode != RadialTransitionMode.Dissolve || a.HasMaterialVariants) continue;
+                    if (a.transitionMode != RadialTransitionMode.Dissolve || a.HasMaterialVariants || a.HasAnyInvertedTargetObjects()) continue;
                     for (int j = i + 1; j < newItems.Count; j++)
                     {
                         var b = newItems[j].node;
-                        if (b.transitionMode != RadialTransitionMode.Dissolve || b.HasMaterialVariants) continue;
+                        if (b.transitionMode != RadialTransitionMode.Dissolve || b.HasMaterialVariants || b.HasAnyInvertedTargetObjects()) continue;
                         if (NodeEnablesOther(a, b) || NodeEnablesOther(b, a)) continue;
                         if (NodeHidesOther(a, b) && NodeHidesOther(b, a))
                         {
@@ -1375,8 +1381,8 @@ namespace VrcRadialMenuStudio
                 var node = entry.node;
                 if (pooledNodes.Contains(node)) continue;
                 var parentFolder = entry.parentFolder;
-                string safeName = RadialRichTextUtility.SanitizeFileName(node.title);
                 string pName = node.ActiveParameterName;
+                string safeName = RadialRichTextUtility.SanitizeFileName(pName);
                 bool isFloatNode = node.HasMaterialVariants && floatActiveDefaultValByNode.ContainsKey(node);
                 float activeFloatVal = isFloatNode ? floatActiveDefaultValByNode[node] : 0f;
                 if (!isFloatNode)
@@ -1704,8 +1710,21 @@ namespace VrcRadialMenuStudio
                     VrcRadialDissolveBridge.RemoveRadialVfxObject(avatarRoot, outfitParam);
                     VrcRadialDissolveBridge.RemoveExternalFullRadialVfx(avatarRoot, outfitParam);
                     var fbNode = fallbackOutfitVal > 0 ? outfits[fallbackOutfitVal - 1] : null;
+                    HashSet<GameObject> CollectOutfitForceOff(RadialMenuNode oNode)
+                    {
+                        if (oNode == null || oNode.targetObjects == null) return null;
+                        oNode.SyncTargetObjectStatesLength();
+                        var set = new HashSet<GameObject>();
+                        for (int oi = 0; oi < oNode.targetObjects.Count; oi++)
+                        {
+                            var ogo = oNode.targetObjects[oi];
+                            if (ogo != null && !oNode.GetEffectiveTargetStateWhenOn(oi))
+                                set.Add(ogo);
+                        }
+                        return set.Count > 0 ? set : null;
+                    }
                     var noneClip = CreateOrReplaceClip($"{clipsFolder}/Outfit_{safeFolder}_None.anim",
-                        BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_None", fbNode?.targetObjects, allFolderObjects, fbNode?.blendShapeRules, allFolderBs));
+                        BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_None", fbNode?.targetObjects, allFolderObjects, fbNode?.blendShapeRules, allFolderBs, CollectOutfitForceOff(fbNode)));
                     var outfitClips = new List<(int val, string stateName, AnimationClip clip)>();
                     for (int i = 0; i < outfits.Count; i++)
                     {
@@ -1716,7 +1735,7 @@ namespace VrcRadialMenuStudio
                         if (clip == null)
                         {
                             clip = CreateOrReplaceClip($"{clipsFolder}/Outfit_{safeFolder}_{val}_{safeOutfit}.anim",
-                                BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_{val}_{safeOutfit}", o.targetObjects, allFolderObjects, o.blendShapeRules, allFolderBs));
+                                BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_{val}_{safeOutfit}", o.targetObjects, allFolderObjects, o.blendShapeRules, allFolderBs, CollectOutfitForceOff(o)));
                         }
                         outfitClips.Add((val, $"Outfit_{val}_{safeOutfit}", clip));
                         builtMenuControls[o] = (o.title, 102, outfitParam, null, val, o.customIcon, null);
@@ -1832,8 +1851,19 @@ namespace VrcRadialMenuStudio
                 bool hasBs = node.blendShapeRules != null && node.blendShapeRules.Count > 0;
                 if (hasExtraObjs || hasBs)
                 {
-                    var onClip = BuildToggleClip(avatarRoot, $"{safeName}_ON", node.targetObjects, node.blendShapeRules, turnOn: true);
-                    var offClip = BuildToggleClip(avatarRoot, $"{safeName}_OFF", node.targetObjects, node.blendShapeRules, turnOn: false);
+                    node.SyncTargetObjectStatesLength();
+                    var exInverted = new HashSet<GameObject>();
+                    if (node.targetObjects != null)
+                    {
+                        for (int oi = 0; oi < node.targetObjects.Count; oi++)
+                        {
+                            var ogo = node.targetObjects[oi];
+                            if (ogo != null && !node.GetEffectiveTargetStateWhenOn(oi))
+                                exInverted.Add(ogo);
+                        }
+                    }
+                    var onClip = BuildToggleClip(avatarRoot, $"{safeName}_ON", node.targetObjects, node.blendShapeRules, turnOn: true, invertedObjects: exInverted);
+                    var offClip = BuildToggleClip(avatarRoot, $"{safeName}_OFF", node.targetObjects, node.blendShapeRules, turnOn: false, invertedObjects: exInverted);
                     onClip = CreateOrReplaceClip($"{clipsFolder}/{safeName}_ON.anim", onClip);
                     offClip = CreateOrReplaceClip($"{clipsFolder}/{safeName}_OFF.anim", offClip);
                     AddExistingParamOverrideLayer(fxCtrl, addedLayers++, pName, pType, node.nativeControlValue, onClip, offClip);
@@ -1898,9 +1928,10 @@ namespace VrcRadialMenuStudio
                 AddBodyGuardLayer(fxCtrl, addedLayers++, bgSafe, spList, bgVisClip, bgHideClip);
             }
 
-            // 5. Очищаем устаревшие клипы MatSwap и осиротевшие LiteMaterials от прошлых пересборок
+            // 5. Очищаем устаревшие клипы MatSwap, осиротевшие LiteMaterials и удалённые файлы подменю
             CleanupOrphanedMatSwapClips(clipsFolder, usedMatSwapClipPaths);
             CleanupOrphanedLiteMaterials(liteMatsFolder, fxCtrl, avatarRoot);
+            CleanupOrphanedStudioMenuAssets(menusFolder, rootMenu);
 
             EditorUtility.SetDirty(fxCtrl);
 
@@ -2470,6 +2501,135 @@ namespace VrcRadialMenuStudio
                 }
                 LinkSubMenuFoldersRecursive(c);
             }
+        }
+
+        private static void PruneStaleStudioControlsRecursive(RadialMenuNode folder)
+        {
+            if (folder == null || folder.children == null) return;
+
+            if (folder.folderMenuAsset != null)
+            {
+                var liveSubMenus = new HashSet<ScriptableObject>();
+                var liveParams = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var ch in folder.children)
+                {
+                    if (ch == null || ch.slotKind == RadialSlotKind.Empty) continue;
+                    if (ch.IsFolder)
+                    {
+                        if (ch.folderMenuAsset != null) liveSubMenus.Add(ch.folderMenuAsset);
+                        if (ch.nativeSubMenuAsset != null) liveSubMenus.Add(ch.nativeSubMenuAsset);
+                    }
+                    else
+                    {
+                        string ap = ch.ActiveParameterName;
+                        if (!string.IsNullOrEmpty(ap)) liveParams.Add(ap);
+                        if (!string.IsNullOrEmpty(ch.nativeParamName)) liveParams.Add(ch.nativeParamName);
+                        if (!string.IsNullOrEmpty(ch.nativeSubParamName)) liveParams.Add(ch.nativeSubParamName);
+                    }
+                }
+
+                var soParent = new SerializedObject(folder.folderMenuAsset);
+                var ctrls = soParent.FindProperty("controls");
+                if (ctrls != null && ctrls.isArray)
+                {
+                    bool removed = false;
+                    for (int i = ctrls.arraySize - 1; i >= 0; i--)
+                    {
+                        var el = ctrls.GetArrayElementAtIndex(i);
+                        int cType = el.FindPropertyRelative("type")?.intValue ?? 0;
+                        var sm = el.FindPropertyRelative("subMenu")?.objectReferenceValue as ScriptableObject;
+                        string ep = el.FindPropertyRelative("parameter")?.FindPropertyRelative("name")?.stringValue ?? string.Empty;
+                        var sp = el.FindPropertyRelative("subParameters");
+                        string esp = (sp != null && sp.isArray && sp.arraySize > 0)
+                            ? (sp.GetArrayElementAtIndex(0).FindPropertyRelative("name")?.stringValue ?? string.Empty)
+                            : string.Empty;
+
+                        bool removeControl = false;
+                        if (cType == 103 && sm != null && !liveSubMenus.Contains(sm))
+                        {
+                            string smPath = AssetDatabase.GetAssetPath(sm);
+                            string smFile = string.IsNullOrEmpty(smPath) ? string.Empty : Path.GetFileName(smPath);
+                            if (!string.IsNullOrEmpty(smPath) &&
+                                smPath.IndexOf("/Menus/", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                smFile.StartsWith("Menu_", StringComparison.OrdinalIgnoreCase))
+                            {
+                                removeControl = true;
+                            }
+                        }
+
+                        if (!removeControl)
+                        {
+                            if ((IsStudioOwnedExpressionParam(ep) && !liveParams.Contains(ep)) ||
+                                (IsStudioOwnedExpressionParam(esp) && !liveParams.Contains(esp)))
+                            {
+                                removeControl = true;
+                            }
+                        }
+
+                        if (removeControl)
+                        {
+                            ctrls.DeleteArrayElementAtIndex(i);
+                            removed = true;
+                        }
+                    }
+
+                    if (removed)
+                    {
+                        soParent.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(folder.folderMenuAsset);
+                    }
+                }
+            }
+
+            foreach (var c in folder.children)
+            {
+                if (c != null && c.slotKind != RadialSlotKind.Empty && c.IsFolder)
+                    PruneStaleStudioControlsRecursive(c);
+            }
+        }
+
+        private static void CleanupOrphanedStudioMenuAssets(string menusFolder, RadialMenuNode rootMenu)
+        {
+            if (string.IsNullOrEmpty(menusFolder) || !AssetDatabase.IsValidFolder(menusFolder) || rootMenu == null)
+                return;
+
+            var referencedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void CollectRefs(RadialMenuNode folder)
+            {
+                if (folder == null) return;
+                if (folder.folderMenuAsset != null)
+                {
+                    string p = AssetDatabase.GetAssetPath(folder.folderMenuAsset);
+                    if (!string.IsNullOrEmpty(p)) referencedPaths.Add(p);
+                }
+                if (folder.nativeSubMenuAsset != null)
+                {
+                    string p = AssetDatabase.GetAssetPath(folder.nativeSubMenuAsset);
+                    if (!string.IsNullOrEmpty(p)) referencedPaths.Add(p);
+                }
+                if (folder.children == null) return;
+                foreach (var c in folder.children)
+                {
+                    if (c == null || c.slotKind == RadialSlotKind.Empty) continue;
+                    if (c.IsFolder) CollectRefs(c);
+                }
+            }
+            CollectRefs(rootMenu);
+
+            try
+            {
+                string absDir = Path.GetFullPath(menusFolder);
+                if (!Directory.Exists(absDir)) return;
+                foreach (string file in Directory.GetFiles(absDir, "Menu_*.asset", SearchOption.TopDirectoryOnly))
+                {
+                    string rel = file.Replace('\\', '/');
+                    int idx = rel.IndexOf("/Assets/", StringComparison.OrdinalIgnoreCase);
+                    string assetPath = idx >= 0 ? rel.Substring(idx + 1) : $"{menusFolder}/{Path.GetFileName(file)}";
+                    if (!referencedPaths.Contains(assetPath))
+                        AssetDatabase.DeleteAsset(assetPath);
+                }
+            }
+            catch { }
         }
 
         private static bool ExistingControlHasStudioEdits(RadialMenuNode c, Func<RadialMenuNode, List<GameObject>> resolveHiddenObjectsFunc)

@@ -1025,24 +1025,8 @@ namespace VrcRadialMenuStudio
                                 var verts = tempMesh.vertices;
                                 if (verts != null && verts.Length > 0)
                                 {
-                                    Matrix4x4 l2w = smr.transform.localToWorldMatrix;
-
-                                    float bakeMinY = float.MaxValue, bakeMaxY = float.MinValue;
-                                    int checkStep = Math.Max(1, verts.Length / 500);
-                                    for (int i = 0; i < verts.Length; i += checkStep)
-                                    {
-                                        float wy = l2w.MultiplyPoint3x4(verts[i]).y;
-                                        if (wy < bakeMinY) bakeMinY = wy;
-                                        if (wy > bakeMaxY) bakeMaxY = wy;
-                                    }
-                                    float bakedSpanY = bakeMaxY - bakeMinY;
-                                    float realBoundsSpanY = smr.bounds.size.y;
-                                    if (bakedSpanY > 4.0f && realBoundsSpanY > 0.02f && realBoundsSpanY < 3.5f)
-                                    {
-                                        float scaleFix = realBoundsSpanY / bakedSpanY;
-                                        l2w = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, smr.transform.lossyScale * scaleFix);
-                                    }
-
+                                    // BakeMesh(..., useScale: true) уже учитывает lossyScale трансформа, поэтому применяем только position + rotation!
+                                    Matrix4x4 l2w = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
                                     int step = Math.Max(1, verts.Length / 800);
                                     for (int i = 0; i < verts.Length; i += step)
                                     {
@@ -1051,6 +1035,12 @@ namespace VrcRadialMenuStudio
                                         if (y > maxY) maxY = y;
                                         samples++;
                                     }
+                                }
+                                else if (smr.bounds.size.sqrMagnitude > 1e-6f)
+                                {
+                                    if (smr.bounds.min.y < minY) minY = smr.bounds.min.y;
+                                    if (smr.bounds.max.y > maxY) maxY = smr.bounds.max.y;
+                                    samples += 2;
                                 }
                                 tempMesh.Clear();
                             }
@@ -1086,7 +1076,8 @@ namespace VrcRadialMenuStudio
 
             if (samples > 0 && maxY > minY + 1e-4f)
             {
-                float pad = 0.04f;
+                float spanY = maxY - minY;
+                float pad = Mathf.Clamp(spanY * 0.06f, 0.004f, 0.025f);
                 sharedTopY = maxY + pad;
                 sharedBottomY = minY - pad;
             }
