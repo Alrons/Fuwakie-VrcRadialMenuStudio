@@ -2,6 +2,16 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.1.0] - 2026-12-14
+### Added
+- **Split Save / Cancel wheel center:** When unsaved edits exist, the center button splits horizontally into **Save (top 75%)** and **Cancel (bottom 25%)**, allowing instant rollback of accidental changes without rebuilding.
+- **Per-slot Texture Quality & Exceptions:** Each item/outfit slot now remembers its own resolution (`512 / 1024 / 2048 / 4096`), `Crunch` toggle, and **Slot Quality Exceptions** list (with automatic detection of current texture settings and migration of legacy avatar-wide exceptions).
+- **Batched Apply for Quality Exceptions:** Changing exception resolutions or toggling Crunch/Sharp no longer triggers immediate Unity reimports on every click; changes apply in one batch via the highlighted **Apply \*** button, while **Apply to Whole Avatar** continues to respect exceptions from all slots.
+
+### Fixed
+- **4K Texture Restoration:** Updating texture quality now reliably updates `Default` and `Standalone` platform importer overrides, resolves material variant GUIDs, and refreshes the Scene View so raising textures back to `4096` visually applies immediately.
+- **Wheel Center Reset on Cancel:** Discarding unsaved changes now cleanly resets unsaved flags across the entire menu tree so the Save/Cancel center immediately returns to the normal folder state.
+
 ## [1.0.0] - 2026-12-14
 ### Added
 - Initial public open-source release packaged cleanly as a UPM/VPM-compatible Unity module (`com.alrons.fuwakie.radial-menu-studio`).
