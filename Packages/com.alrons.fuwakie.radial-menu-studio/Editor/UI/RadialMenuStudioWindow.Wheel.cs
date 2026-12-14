@@ -207,6 +207,8 @@ namespace VrcRadialMenuStudio
             EditorGUILayout.EndVertical();
         }
 
+        private int lastHoveredCenterZone = 0; // 0=none, 1=save(top 75%), 2=cancel(bottom 25%)
+
         private void DrawRadialWheelInsideRect(Rect area, Action repaintAction)
         {
             EditorGUI.DrawRect(area, new Color(0.10f, 0.12f, 0.14f, 1f));
@@ -292,12 +294,26 @@ namespace VrcRadialMenuStudio
             }
             else if (e.type == EventType.DragExited) dragHoverVisualIdx = -1;
 
-            // Подсчёт несохранённых пунктов в текущей папке (для умной центральной кнопки «Сохранить N»)
+            // Подсчёт несохранённых пунктов в текущей папке (или во всём меню) для центральной кнопки «Сохранить / Отмена»
             int unsavedInFolder = (!EditorApplication.isPlaying && cur.children != null)
                 ? cur.children.Count(c => c != null && c.slotKind != RadialSlotKind.Empty && !c.isSaved)
                 : 0;
             bool curFolderUnsaved = !EditorApplication.isPlaying && cur != rootMenu && !cur.isSaved;
-            int unsavedCenterCount = unsavedInFolder > 0 ? unsavedInFolder : (curFolderUnsaved ? 1 : 0);
+            int unsavedCenterCount = unsavedInFolder > 0
+                ? unsavedInFolder
+                : (curFolderUnsaved ? 1 : ((!EditorApplication.isPlaying && HasUnsavedChangesRecursive(rootMenu)) ? 1 : 0));
+
+            // Горизонтальное разделение центрального круга: верхние 75% = «Сохранить», нижние 25% = «Отмена»
+            float centerSplitY = center.y + innerR * 0.50f;
+            float centerChordHalfW = innerR * 0.8660254f; // sqrt(1 - 0.5^2)
+            bool inCenterSave = inCenter && unsavedCenterCount > 0 && mouse.y <= centerSplitY;
+            bool inCenterCancel = inCenter && unsavedCenterCount > 0 && mouse.y > centerSplitY;
+            int curCenterZone = inCenterCancel ? 2 : (inCenterSave ? 1 : 0);
+            if (curCenterZone != lastHoveredCenterZone)
+            {
+                lastHoveredCenterZone = curCenterZone;
+                if (repaintAction != null) repaintAction();
+            }
 
             // Клики: Play Mode = 1 клик сразу срабатывает; Edit Mode = 1 клик выделяет, 2-й входит в папку!
             if (e.type == EventType.MouseDown && area.Contains(mouse))
@@ -306,7 +322,10 @@ namespace VrcRadialMenuStudio
                 {
                     if (unsavedCenterCount > 0 && !EditorApplication.isPlaying && avatarRoot != null)
                     {
-                        SaveAllUnsavedInCurrentFolder();
+                        if (inCenterCancel)
+                            DiscardAllUnsavedChanges(unsavedCenterCount);
+                        else
+                            SaveAllUnsavedInCurrentFolder();
                         e.Use();
                     }
                     else if (navStack.Count > 1)
@@ -395,9 +414,30 @@ namespace VrcRadialMenuStudio
             Handles.DrawWireDisc(center, Vector3.forward, outerR - 1.2f);
             if (unsavedCenterCount > 0)
             {
-                Handles.color = inCenter ? new Color(0.20f, 0.62f, 0.44f, 0.98f) : new Color(0.13f, 0.46f, 0.33f, 0.96f);
+                // Верхние 75%: кнопка «Сохранить»
+                Handles.color = inCenterSave ? new Color(0.20f, 0.62f, 0.44f, 0.98f) : new Color(0.13f, 0.46f, 0.33f, 0.96f);
                 Handles.DrawSolidDisc(center, Vector3.forward, innerR);
-                Handles.color = new Color(0.38f, 0.94f, 0.70f, 0.96f);
+
+                // Нижние 25%: сегмент круга «Отмена» (чётко по хорде, без выхода за пределы окружности)
+                const int capSteps = 20;
+                var capPts = new Vector3[capSteps + 1];
+                for (int ci = 0; ci <= capSteps; ci++)
+                {
+                    float angRad = Mathf.Lerp(30f, 150f, ci / (float)capSteps) * Mathf.Deg2Rad;
+                    capPts[ci] = new Vector3(center.x + Mathf.Cos(angRad) * innerR, center.y + Mathf.Sin(angRad) * innerR, 0f);
+                }
+                Handles.color = inCenterCancel ? new Color(0.78f, 0.24f, 0.26f, 0.98f) : new Color(0.56f, 0.17f, 0.19f, 0.96f);
+                Handles.DrawAAConvexPolygon(capPts);
+
+                // Горизонтальная линия разделения между «Сохранить» и «Отмена»
+                Handles.color = new Color(0.86f, 0.96f, 0.92f, 0.72f);
+                Handles.DrawLine(
+                    new Vector3(center.x - centerChordHalfW, centerSplitY, 0f),
+                    new Vector3(center.x + centerChordHalfW, centerSplitY, 0f));
+
+                Handles.color = inCenterCancel
+                    ? new Color(0.98f, 0.50f, 0.50f, 0.96f)
+                    : new Color(0.38f, 0.94f, 0.70f, 0.96f);
                 Handles.DrawWireDisc(center, Vector3.forward, innerR);
             }
             else
@@ -421,9 +461,18 @@ namespace VrcRadialMenuStudio
             }
             else if (unsavedCenterCount > 0)
             {
-                GUI.Label(new Rect(center.x - innerR + 6f, center.y - 20f, (innerR - 6f) * 2f, 22f), L("Save", "Сохранить", "保存"), titleStyle);
+                GUI.Label(new Rect(center.x - innerR + 6f, center.y - innerR * 0.48f, (innerR - 6f) * 2f, 20f), L("Save", "Сохранить", "保存"), titleStyle);
                 string uSub = L($"{unsavedCenterCount} unsaved", $"{unsavedCenterCount} шт.", $"未保存 {unsavedCenterCount}");
-                GUI.Label(new Rect(center.x - innerR + 6f, center.y + 2f, (innerR - 6f) * 2f, 18f), uSub, new GUIStyle(subStyle) { normal = { textColor = new Color(0.84f, 1f, 0.90f, 0.98f) } });
+                GUI.Label(new Rect(center.x - innerR + 6f, center.y - innerR * 0.04f, (innerR - 6f) * 2f, 16f), uSub, new GUIStyle(subStyle) { normal = { textColor = new Color(0.84f, 1f, 0.90f, 0.98f) } });
+
+                float cancelH = Mathf.Max(14f, innerR * 0.48f);
+                var cancelStyle = new GUIStyle(EditorStyles.miniBoldLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 9,
+                    normal = { textColor = new Color(1f, 0.92f, 0.92f, 0.98f) }
+                };
+                GUI.Label(new Rect(center.x - centerChordHalfW + 3f, centerSplitY + 1f, (centerChordHalfW - 3f) * 2f, cancelH), L("Cancel", "Отмена", "取消"), cancelStyle);
             }
             else
             {

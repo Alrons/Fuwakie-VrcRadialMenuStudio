@@ -2147,6 +2147,18 @@ namespace VrcRadialMenuStudio
             }
         }
 
+        private void DiscardAllUnsavedChanges(int count)
+        {
+            if (avatarRoot == null || EditorApplication.isPlaying) return;
+            RestoreBlendShapePreviews();
+            RebuildUnifiedMenu(preserveUnsavedNewNodes: false);
+            RepaintAllStudioViews();
+            ShowNotification(new GUIContent(L(
+                $"Cancelled {count} unsaved change(s)",
+                $"Отменено несохранённых изменений: {count}",
+                $"未保存の変更 {count} 件を取り消しました")));
+        }
+
         private void SaveAllUnsavedInCurrentFolder()
         {
             if (avatarRoot == null || EditorApplication.isPlaying) return;

@@ -338,6 +338,22 @@ namespace VrcRadialMenuStudio
             }
         }
 
+        private static Material ResolveSlotEntryMaterial(RadialMaterialSlotEntry e)
+        {
+            if (e == null) return null;
+            if (e.material != null) return e.material;
+            if (!string.IsNullOrEmpty(e.materialGuid))
+            {
+                string ap = AssetDatabase.GUIDToAssetPath(e.materialGuid);
+                if (!string.IsNullOrEmpty(ap))
+                {
+                    e.material = AssetDatabase.LoadAssetAtPath<Material>(ap);
+                    return e.material;
+                }
+            }
+            return null;
+        }
+
         private static void CollectMaterialTexturePaths(Material mat, HashSet<string> outPaths)
         {
             if (mat == null || outPaths == null) return;
@@ -372,7 +388,7 @@ namespace VrcRadialMenuStudio
             if (node.baseMaterialSnapshot != null)
             {
                 foreach (var e in node.baseMaterialSnapshot)
-                    if (e != null) CollectMaterialTexturePaths(e.material, set);
+                    CollectMaterialTexturePaths(ResolveSlotEntryMaterial(e), set);
             }
             if (node.materialVariants != null)
             {
@@ -380,7 +396,7 @@ namespace VrcRadialMenuStudio
                 {
                     if (v?.entries == null) continue;
                     foreach (var e in v.entries)
-                        if (e != null) CollectMaterialTexturePaths(e.material, set);
+                        CollectMaterialTexturePaths(ResolveSlotEntryMaterial(e), set);
                 }
             }
             return set;
@@ -409,12 +425,12 @@ namespace VrcRadialMenuStudio
                     {
                         if (c.baseMaterialSnapshot != null)
                             foreach (var e in c.baseMaterialSnapshot)
-                                if (e != null) CollectMaterialTexturePaths(e.material, set);
+                                CollectMaterialTexturePaths(ResolveSlotEntryMaterial(e), set);
                         if (c.materialVariants != null)
                             foreach (var v in c.materialVariants)
                                 if (v?.entries != null)
                                     foreach (var e in v.entries)
-                                        if (e != null) CollectMaterialTexturePaths(e.material, set);
+                                        CollectMaterialTexturePaths(ResolveSlotEntryMaterial(e), set);
                     }
                     else if (c.IsFolder)
                     {
@@ -469,6 +485,7 @@ namespace VrcRadialMenuStudio
             string[] excLabels = { "512", "1024", "2048", "4096" };
 
             EditorGUILayout.Space(3);
+            EditorGUILayout.BeginHorizontal();
             bool open = showTexOptExceptionsFoldout || texOptExceptions.Count > 0;
             bool nextOpen = EditorGUILayout.Foldout(
                 open,
@@ -478,6 +495,16 @@ namespace VrcRadialMenuStudio
                 true);
             if (nextOpen != open)
                 showTexOptExceptionsFoldout = nextOpen;
+            if (texOptExceptions.Count > 0)
+            {
+                GUI.enabled = !EditorApplication.isPlaying;
+                GUI.backgroundColor = new Color(0.56f, 0.86f, 0.72f);
+                if (GUILayout.Button(L("Apply Now", "Применить", "今すぐ適用"), EditorStyles.miniButton, GUILayout.Width(82)))
+                    ApplyAllExceptionsImmediately();
+                GUI.backgroundColor = Color.white;
+                GUI.enabled = true;
+            }
+            EditorGUILayout.EndHorizontal();
             if (!nextOpen) return;
 
             Rect excDropRect = GUILayoutUtility.GetRect(0f, 34f, GUILayout.ExpandWidth(true));
@@ -505,20 +532,25 @@ namespace VrcRadialMenuStudio
                     if (ee.type == EventType.DragPerform)
                     {
                         DragAndDrop.AcceptDrag();
-                        bool anyAdded = false;
+                        var newlyAdded = new List<RadialTextureQualityException>();
                         foreach (var obj in dropped)
                         {
-                            if (TryAddTextureQualityException(obj))
-                                anyAdded = true;
+                            if (TryAddTextureQualityException(obj, out var created))
+                                newlyAdded.Add(created);
                         }
-                        if (anyAdded)
+                        if (newlyAdded.Count > 0)
+                        {
                             VrcRadialMenuBuilder.SaveTextureQualityExceptions(avatarRoot, outputBaseFolder, texOptExceptions);
+                            foreach (var addedEx in newlyAdded)
+                                ApplySingleExceptionImmediately(addedEx);
+                        }
                     }
                     ee.Use();
                 }
             }
 
             int remIdx = -1;
+            RadialTextureQualityException editedEx = null;
             bool modified = false;
             for (int i = 0; i < texOptExceptions.Count; i++)
             {
@@ -540,17 +572,24 @@ namespace VrcRadialMenuStudio
                 if (nextResIdx != curResIdx && nextResIdx >= 0 && nextResIdx < excSizes.Length)
                 {
                     ex.maxSize = excSizes[nextResIdx];
+                    editedEx = ex;
                     modified = true;
                 }
 
+                GUI.backgroundColor = ex.useCrunch ? new Color(0.45f, 0.78f, 0.96f) : new Color(0.68f, 0.70f, 0.72f);
                 bool nextCrunch = GUILayout.Toggle(
                     ex.useCrunch,
-                    new GUIContent("Crunch", L("Use Crunch compression", "Использовать Crunch-сжатие", "Crunch圧縮")),
+                    new GUIContent(ex.useCrunch ? "Crunch" : L("Full", "Без Cr.", "原質"),
+                        ex.useCrunch
+                            ? L("Crunch ON (smaller size, slight compression). Click to turn OFF for full sharpness.", "Crunch ВКЛ (меньше вес, есть сжатие). Нажми, чтобы выключить для исходной чёткости.", "Crunch ON（クリックでOFF）")
+                            : L("Crunch OFF (maximum original sharpness). Click to enable Crunch.", "Crunch ВЫКЛ (исходная максимальная чёткость). Нажми, чтобы включить Crunch.", "Crunch OFF（オリジナル品質）")),
                     EditorStyles.miniButton,
-                    GUILayout.Width(54));
+                    GUILayout.Width(58));
+                GUI.backgroundColor = Color.white;
                 if (nextCrunch != ex.useCrunch)
                 {
                     ex.useCrunch = nextCrunch;
+                    editedEx = ex;
                     modified = true;
                 }
 
@@ -567,7 +606,11 @@ namespace VrcRadialMenuStudio
                 modified = true;
             }
             if (modified)
+            {
                 VrcRadialMenuBuilder.SaveTextureQualityExceptions(avatarRoot, outputBaseFolder, texOptExceptions);
+                if (editedEx != null && !EditorApplication.isPlaying)
+                    ApplySingleExceptionImmediately(editedEx);
+            }
         }
 
         private UnityEngine.Object ResolveExceptionObject(RadialTextureQualityException ex)
@@ -586,8 +629,9 @@ namespace VrcRadialMenuStudio
             return null;
         }
 
-        private bool TryAddTextureQualityException(UnityEngine.Object obj)
+        private bool TryAddTextureQualityException(UnityEngine.Object obj, out RadialTextureQualityException created)
         {
+            created = null;
             if (obj == null) return false;
             if (obj is GameObject go)
             {
@@ -596,13 +640,14 @@ namespace VrcRadialMenuStudio
                     string rp = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
                     if (texOptExceptions.Any(e => e != null && string.Equals(e.targetObjectPath, rp, StringComparison.Ordinal)))
                         return false;
-                    texOptExceptions.Add(new RadialTextureQualityException
+                    created = new RadialTextureQualityException
                     {
                         targetObjectPath = rp,
                         displayName = go.name,
                         maxSize = 2048,
                         useCrunch = false
-                    });
+                    };
+                    texOptExceptions.Add(created);
                     return true;
                 }
                 string goPath = AssetDatabase.GetAssetPath(go);
@@ -611,13 +656,14 @@ namespace VrcRadialMenuStudio
                     string guid = AssetDatabase.AssetPathToGUID(goPath);
                     if (!string.IsNullOrEmpty(guid) && !texOptExceptions.Any(e => e != null && string.Equals(e.targetAssetGuid, guid, StringComparison.Ordinal)))
                     {
-                        texOptExceptions.Add(new RadialTextureQualityException
+                        created = new RadialTextureQualityException
                         {
                             targetAssetGuid = guid,
                             displayName = go.name,
                             maxSize = 2048,
                             useCrunch = false
-                        });
+                        };
+                        texOptExceptions.Add(created);
                         return true;
                     }
                 }
@@ -633,16 +679,118 @@ namespace VrcRadialMenuStudio
                 if (string.IsNullOrEmpty(guid)) return false;
                 if (texOptExceptions.Any(e => e != null && string.Equals(e.targetAssetGuid, guid, StringComparison.Ordinal)))
                     return false;
-                texOptExceptions.Add(new RadialTextureQualityException
+                created = new RadialTextureQualityException
                 {
                     targetAssetGuid = guid,
                     displayName = obj.name,
                     maxSize = 2048,
                     useCrunch = false
-                });
+                };
+                texOptExceptions.Add(created);
                 return true;
             }
             return false;
+        }
+
+        private HashSet<string> CollectTexturePathsForException(RadialTextureQualityException ex)
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (ex == null) return paths;
+
+            if (!string.IsNullOrEmpty(ex.targetObjectPath) && avatarRoot != null)
+            {
+                var tr = avatarRoot.transform.Find(ex.targetObjectPath);
+                if (tr != null)
+                {
+                    foreach (var r in tr.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (r?.sharedMaterials == null) continue;
+                        foreach (var m in r.sharedMaterials)
+                            CollectMaterialTexturePaths(m, paths);
+                    }
+                }
+
+                // Учитываем также текстуры всех вариантов расцветок для этого объекта (с загрузкой по GUID!)
+                void CollectSnapshotForPath(RadialMenuNode folder)
+                {
+                    if (folder?.children == null) return;
+                    foreach (var c in folder.children)
+                    {
+                        if (c == null || c.slotKind == RadialSlotKind.Empty) continue;
+                        if (c.slotKind == RadialSlotKind.ItemOrOutfit)
+                        {
+                            bool matchesPath = (c.baseMaterialSnapshot != null && c.baseMaterialSnapshot.Any(e => e != null && !string.IsNullOrEmpty(e.rendererPath) && (e.rendererPath == ex.targetObjectPath || e.rendererPath.StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal))))
+                                || (c.targetObjects != null && avatarRoot != null && c.targetObjects.Any(g => g != null && (AnimationUtility.CalculateTransformPath(g.transform, avatarRoot.transform) == ex.targetObjectPath || AnimationUtility.CalculateTransformPath(g.transform, avatarRoot.transform).StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal))));
+                            if (matchesPath || (tr != null && c.targetObjects != null && c.targetObjects.Any(g => g != null && tr.IsChildOf(g.transform))))
+                            {
+                                if (c.baseMaterialSnapshot != null)
+                                    foreach (var e in c.baseMaterialSnapshot)
+                                        if (e != null && (string.IsNullOrEmpty(e.rendererPath) || e.rendererPath == ex.targetObjectPath || e.rendererPath.StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal)))
+                                            CollectMaterialTexturePaths(ResolveSlotEntryMaterial(e), paths);
+                                if (c.materialVariants != null)
+                                    foreach (var v in c.materialVariants)
+                                        if (v?.entries != null)
+                                            foreach (var e in v.entries)
+                                                if (e != null && (string.IsNullOrEmpty(e.rendererPath) || e.rendererPath == ex.targetObjectPath || e.rendererPath.StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal)))
+                                                    CollectMaterialTexturePaths(ResolveSlotEntryMaterial(e), paths);
+                            }
+                        }
+                        else if (c.IsFolder) CollectSnapshotForPath(c);
+                    }
+                }
+                CollectSnapshotForPath(rootMenu);
+            }
+            else if (!string.IsNullOrEmpty(ex.targetAssetGuid))
+            {
+                string ap = AssetDatabase.GUIDToAssetPath(ex.targetAssetGuid);
+                if (!string.IsNullOrEmpty(ap))
+                {
+                    var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(ap);
+                    if (asset is Texture2D)
+                        paths.Add(ap);
+                    else if (asset is Material mat)
+                        CollectMaterialTexturePaths(mat, paths);
+                    else if (asset is GameObject prefab)
+                    {
+                        foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))
+                        {
+                            if (r?.sharedMaterials == null) continue;
+                            foreach (var m in r.sharedMaterials)
+                                CollectMaterialTexturePaths(m, paths);
+                        }
+                    }
+                }
+            }
+            return paths;
+        }
+
+        private void ApplySingleExceptionImmediately(RadialTextureQualityException ex)
+        {
+            if (ex == null || EditorApplication.isPlaying) return;
+            var paths = CollectTexturePathsForException(ex);
+            if (paths.Count == 0) return;
+
+            int changed = ApplyTextureQualitySettingsWithExceptions(paths, ex.maxSize, ex.useCrunch, null);
+            cachedTexOptSignature = -1;
+            string name = string.IsNullOrWhiteSpace(ex.displayName) ? ex.targetObjectPath : ex.displayName;
+            string crLbl = ex.useCrunch ? "+Crunch" : L("No Crunch", "без Crunch", "Crunch無");
+            ShowNotification(new GUIContent(L(
+                $"{name}: {changed}/{paths.Count} tex → {ex.maxSize}px ({crLbl})",
+                $"{name}: {changed}/{paths.Count} текс. → {ex.maxSize}px ({crLbl})",
+                $"{name}: {changed}/{paths.Count}枚 → {ex.maxSize}px ({crLbl})")));
+        }
+
+        private void ApplyAllExceptionsImmediately()
+        {
+            if (texOptExceptions == null || texOptExceptions.Count == 0 || EditorApplication.isPlaying) return;
+            var excMap = BuildExceptionTextureQualityMap();
+            if (excMap.Count == 0) return;
+            int changed = ApplyTextureQualitySettingsWithExceptions(excMap.Keys, 2048, false, excMap);
+            cachedTexOptSignature = -1;
+            ShowNotification(new GUIContent(L(
+                $"Exceptions applied: {changed}/{excMap.Count} textures updated",
+                $"Исключения применены: обновлено {changed}/{excMap.Count} текс.",
+                $"例外を適用しました: {changed}/{excMap.Count} 枚更新")));
         }
 
         private Dictionary<string, (int maxSize, bool useCrunch)> BuildExceptionTextureQualityMap()
@@ -662,73 +810,7 @@ namespace VrcRadialMenuStudio
             foreach (var ex in texOptExceptions)
             {
                 if (ex == null) continue;
-                var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                if (!string.IsNullOrEmpty(ex.targetObjectPath) && avatarRoot != null)
-                {
-                    var tr = avatarRoot.transform.Find(ex.targetObjectPath);
-                    if (tr != null)
-                    {
-                        foreach (var r in tr.GetComponentsInChildren<Renderer>(true))
-                        {
-                            if (r?.sharedMaterials == null) continue;
-                            foreach (var m in r.sharedMaterials)
-                                CollectMaterialTexturePaths(m, paths);
-                        }
-                    }
-
-                    // Учитываем также текстуры всех вариантов расцветок для этого объекта
-                    void CollectSnapshotForPath(RadialMenuNode folder)
-                    {
-                        if (folder?.children == null) return;
-                        foreach (var c in folder.children)
-                        {
-                            if (c == null || c.slotKind == RadialSlotKind.Empty) continue;
-                            if (c.slotKind == RadialSlotKind.ItemOrOutfit)
-                            {
-                                bool matchesPath = (c.baseMaterialSnapshot != null && c.baseMaterialSnapshot.Any(e => e != null && !string.IsNullOrEmpty(e.rendererPath) && (e.rendererPath == ex.targetObjectPath || e.rendererPath.StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal))))
-                                    || (c.targetObjects != null && avatarRoot != null && c.targetObjects.Any(g => g != null && (AnimationUtility.CalculateTransformPath(g.transform, avatarRoot.transform) == ex.targetObjectPath || AnimationUtility.CalculateTransformPath(g.transform, avatarRoot.transform).StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal))));
-                                if (matchesPath || (tr != null && c.targetObjects != null && c.targetObjects.Any(g => g != null && tr.IsChildOf(g.transform))))
-                                {
-                                    if (c.baseMaterialSnapshot != null)
-                                        foreach (var e in c.baseMaterialSnapshot)
-                                            if (e != null && (string.IsNullOrEmpty(e.rendererPath) || e.rendererPath == ex.targetObjectPath || e.rendererPath.StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal)))
-                                                CollectMaterialTexturePaths(e.material, paths);
-                                    if (c.materialVariants != null)
-                                        foreach (var v in c.materialVariants)
-                                            if (v?.entries != null)
-                                                foreach (var e in v.entries)
-                                                    if (e != null && (string.IsNullOrEmpty(e.rendererPath) || e.rendererPath == ex.targetObjectPath || e.rendererPath.StartsWith(ex.targetObjectPath + "/", StringComparison.Ordinal)))
-                                                        CollectMaterialTexturePaths(e.material, paths);
-                                }
-                            }
-                            else if (c.IsFolder) CollectSnapshotForPath(c);
-                        }
-                    }
-                    CollectSnapshotForPath(rootMenu);
-                }
-                else if (!string.IsNullOrEmpty(ex.targetAssetGuid))
-                {
-                    string ap = AssetDatabase.GUIDToAssetPath(ex.targetAssetGuid);
-                    if (!string.IsNullOrEmpty(ap))
-                    {
-                        var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(ap);
-                        if (asset is Texture2D)
-                            paths.Add(ap);
-                        else if (asset is Material mat)
-                            CollectMaterialTexturePaths(mat, paths);
-                        else if (asset is GameObject prefab)
-                        {
-                            foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))
-                            {
-                                if (r?.sharedMaterials == null) continue;
-                                foreach (var m in r.sharedMaterials)
-                                    CollectMaterialTexturePaths(m, paths);
-                            }
-                        }
-                    }
-                }
-
+                var paths = CollectTexturePathsForException(ex);
                 foreach (var p in paths)
                     RegisterPath(p, ex.maxSize, ex.useCrunch);
             }
@@ -768,7 +850,23 @@ namespace VrcRadialMenuStudio
 
                     bool isNormal = ti.textureType == TextureImporterType.NormalMap;
                     bool targetCrunch = useCrunch && !isNormal;
-                    int targetQual = 80;
+                    int targetQual = targetCrunch ? 80 : 50;
+
+                    var defPs = ti.GetDefaultPlatformTextureSettings();
+                    var pcPs = ti.GetPlatformTextureSettings("Standalone");
+
+                    bool defChanged =
+                        defPs.maxTextureSize != maxSize ||
+                        defPs.textureCompression != TextureImporterCompression.Compressed ||
+                        defPs.crunchedCompression != targetCrunch ||
+                        (targetCrunch && defPs.compressionQuality != targetQual);
+
+                    bool pcChanged = pcPs.overridden && (
+                        pcPs.maxTextureSize != maxSize ||
+                        pcPs.textureCompression != TextureImporterCompression.Compressed ||
+                        pcPs.crunchedCompression != targetCrunch ||
+                        (targetCrunch && pcPs.compressionQuality != targetQual));
+
                     bool changed =
                         ti.maxTextureSize != maxSize ||
                         !ti.mipmapEnabled ||
@@ -776,7 +874,9 @@ namespace VrcRadialMenuStudio
                         ti.mipmapFilter != TextureImporterMipFilter.KaiserFilter ||
                         ti.textureCompression != TextureImporterCompression.Compressed ||
                         ti.crunchedCompression != targetCrunch ||
-                        (targetCrunch && ti.compressionQuality != targetQual);
+                        (targetCrunch && ti.compressionQuality != targetQual) ||
+                        defChanged ||
+                        pcChanged;
 
                     if (!changed) continue;
 
@@ -786,8 +886,22 @@ namespace VrcRadialMenuStudio
                     ti.mipmapFilter = TextureImporterMipFilter.KaiserFilter;
                     ti.textureCompression = TextureImporterCompression.Compressed;
                     ti.crunchedCompression = targetCrunch;
-                    if (targetCrunch)
-                        ti.compressionQuality = targetQual;
+                    ti.compressionQuality = targetQual;
+
+                    defPs.maxTextureSize = maxSize;
+                    defPs.textureCompression = TextureImporterCompression.Compressed;
+                    defPs.crunchedCompression = targetCrunch;
+                    defPs.compressionQuality = targetQual;
+                    ti.SetPlatformTextureSettings(defPs);
+
+                    if (pcPs.overridden)
+                    {
+                        pcPs.maxTextureSize = maxSize;
+                        pcPs.textureCompression = TextureImporterCompression.Compressed;
+                        pcPs.crunchedCompression = targetCrunch;
+                        pcPs.compressionQuality = targetQual;
+                        ti.SetPlatformTextureSettings(pcPs);
+                    }
 
                     ti.SaveAndReimport();
                     updated++;
@@ -797,6 +911,11 @@ namespace VrcRadialMenuStudio
             {
                 AssetDatabase.StopAssetEditing();
                 EditorUtility.ClearProgressBar();
+                if (updated > 0)
+                {
+                    AssetDatabase.Refresh();
+                    SceneView.RepaintAll();
+                }
             }
             return updated;
         }
