@@ -3358,6 +3358,8 @@ namespace VrcRadialMenuStudio
                     var prev = JsonUtility.FromJson<RadialStudioProjectManifest>(File.ReadAllText(jsonPath));
                     if (prev?.textureQualityExceptions != null && prev.textureQualityExceptions.Count > 0)
                         manifest.textureQualityExceptions = prev.textureQualityExceptions;
+                    if (prev?.slotTexturePresets != null && prev.slotTexturePresets.Count > 0)
+                        manifest.slotTexturePresets = prev.slotTexturePresets;
                 }
                 catch { }
             }
@@ -3382,6 +3384,7 @@ namespace VrcRadialMenuStudio
                         {
                             result.Add(new RadialTextureQualityException
                             {
+                                ownerSlotKey = ex.ownerSlotKey ?? string.Empty,
                                 targetObjectPath = ex.targetObjectPath ?? string.Empty,
                                 targetAssetGuid = ex.targetAssetGuid ?? string.Empty,
                                 displayName = ex.displayName ?? string.Empty,
@@ -3412,6 +3415,56 @@ namespace VrcRadialMenuStudio
             manifest.textureQualityExceptions = exceptions != null
                 ? new List<RadialTextureQualityException>(exceptions.Where(e => e != null))
                 : new List<RadialTextureQualityException>();
+            try { File.WriteAllText(jsonPath, JsonUtility.ToJson(manifest, true)); }
+            catch { }
+        }
+
+        public static List<RadialSlotTexturePreset> LoadSlotTexturePresets(GameObject avatarRoot, string outputBaseFolder)
+        {
+            var result = new List<RadialSlotTexturePreset>();
+            if (avatarRoot == null) return result;
+            string avFolder = GetAvatarOutputFolderPath(avatarRoot, outputBaseFolder);
+            string jsonPath = $"{avFolder}/VrcRadialStudio_Project.json";
+            if (!File.Exists(jsonPath)) return result;
+            try
+            {
+                var manifest = JsonUtility.FromJson<RadialStudioProjectManifest>(File.ReadAllText(jsonPath));
+                if (manifest?.slotTexturePresets != null)
+                {
+                    foreach (var sp in manifest.slotTexturePresets)
+                    {
+                        if (sp != null && !string.IsNullOrEmpty(sp.slotKey))
+                        {
+                            result.Add(new RadialSlotTexturePreset
+                            {
+                                slotKey = sp.slotKey,
+                                maxSize = sp.maxSize > 0 ? sp.maxSize : 1024,
+                                useCrunch = sp.useCrunch
+                            });
+                        }
+                    }
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        public static void SaveSlotTexturePresets(GameObject avatarRoot, string outputBaseFolder, List<RadialSlotTexturePreset> presets)
+        {
+            if (avatarRoot == null) return;
+            string avFolder = GetAvatarOutputFolderPath(avatarRoot, outputBaseFolder);
+            EnsureAssetFolder(avFolder);
+            string jsonPath = $"{avFolder}/VrcRadialStudio_Project.json";
+            RadialStudioProjectManifest manifest = null;
+            if (File.Exists(jsonPath))
+            {
+                try { manifest = JsonUtility.FromJson<RadialStudioProjectManifest>(File.ReadAllText(jsonPath)); }
+                catch { manifest = null; }
+            }
+            if (manifest == null) manifest = new RadialStudioProjectManifest();
+            manifest.slotTexturePresets = presets != null
+                ? new List<RadialSlotTexturePreset>(presets.Where(p => p != null && !string.IsNullOrEmpty(p.slotKey)))
+                : new List<RadialSlotTexturePreset>();
             try { File.WriteAllText(jsonPath, JsonUtility.ToJson(manifest, true)); }
             catch { }
         }

@@ -406,11 +406,20 @@ namespace VrcRadialMenuStudio
     [Serializable]
     public class RadialTextureQualityException
     {
+        public string ownerSlotKey = string.Empty;
         public string targetObjectPath = string.Empty;
         public string targetAssetGuid = string.Empty;
         public string displayName = string.Empty;
         public int maxSize = 2048;
         public bool useCrunch = false;
+    }
+
+    [Serializable]
+    public class RadialSlotTexturePreset
+    {
+        public string slotKey = string.Empty;
+        public int maxSize = 1024;
+        public bool useCrunch = true;
     }
 
     [Serializable]
@@ -420,6 +429,7 @@ namespace VrcRadialMenuStudio
         public List<RadialSavedFolderRecord> folders = new List<RadialSavedFolderRecord>();
         public List<RadialSavedItemRecord> items = new List<RadialSavedItemRecord>();
         public List<RadialTextureQualityException> textureQualityExceptions = new List<RadialTextureQualityException>();
+        public List<RadialSlotTexturePreset> slotTexturePresets = new List<RadialSlotTexturePreset>();
     }
 
     public static class RadialRichTextUtility

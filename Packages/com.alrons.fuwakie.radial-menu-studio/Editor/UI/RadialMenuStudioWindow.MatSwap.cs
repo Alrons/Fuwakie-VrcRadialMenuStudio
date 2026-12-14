@@ -13,12 +13,11 @@ namespace VrcRadialMenuStudio
         private string matSwapFeedbackMsg = string.Empty;
         private MessageType matSwapFeedbackType = MessageType.None;
 
-        private int texOptSelectedPresetIdx = 1; // 0:512, 1:1024, 2:2048, 3:4096
-        private bool texOptUseCrunch = true;
         private bool showTexOptExceptionsFoldout = false;
-        private bool texOptExceptionsDirty = false;
+        private readonly HashSet<string> texOptDirtySlotKeys = new HashSet<string>(StringComparer.Ordinal);
         private GameObject cachedTexOptAvatar = null;
         private List<RadialTextureQualityException> texOptExceptions = new List<RadialTextureQualityException>();
+        private List<RadialSlotTexturePreset> texOptSlotPresets = new List<RadialSlotTexturePreset>();
         private RadialMenuNode cachedTexOptNode = null;
         private int cachedTexOptSignature = -1;
         private int cachedTexOptCount = 0;
@@ -269,15 +268,31 @@ namespace VrcRadialMenuStudio
                 EditorStyles.miniLabel);
             EditorGUILayout.EndHorizontal();
 
+            EnsureTexOptExceptionsLoaded();
+            string slotKey = GetSlotTexOptKey(node);
+            var slotPreset = GetOrInitSlotTexturePreset(node, slotKey);
+
             int[] resPresets = { 512, 1024, 2048, 4096 };
             string[] resLabels = { "512", "1024", "2048", L("4096 (Max)", "4096 (Макс)", "4096 (最大)") };
-            texOptSelectedPresetIdx = GUILayout.Toolbar(Mathf.Clamp(texOptSelectedPresetIdx, 0, resPresets.Length - 1), resLabels, GUILayout.Height(19));
+            int curPresetIdx = Array.IndexOf(resPresets, slotPreset.maxSize);
+            if (curPresetIdx < 0) curPresetIdx = 1;
+            int nextPresetIdx = GUILayout.Toolbar(curPresetIdx, resLabels, GUILayout.Height(19));
+            if (nextPresetIdx != curPresetIdx && nextPresetIdx >= 0 && nextPresetIdx < resPresets.Length)
+            {
+                slotPreset.maxSize = resPresets[nextPresetIdx];
+                VrcRadialMenuBuilder.SaveSlotTexturePresets(avatarRoot, outputBaseFolder, texOptSlotPresets);
+            }
 
-            texOptUseCrunch = EditorGUILayout.ToggleLeft(
+            bool nextUseCrunch = EditorGUILayout.ToggleLeft(
                 L("Crunch compression (smaller download, reversible)",
-                  "Crunch-сжатие (сильно уменьшает вес аватара, обратимо)",
+                  "Доп. сжатие Crunch (сильно уменьшает вес аватара, обратимо)",
                   "Crunch圧縮（容量削減・可逆）"),
-                texOptUseCrunch);
+                slotPreset.useCrunch);
+            if (nextUseCrunch != slotPreset.useCrunch)
+            {
+                slotPreset.useCrunch = nextUseCrunch;
+                VrcRadialMenuBuilder.SaveSlotTexturePresets(avatarRoot, outputBaseFolder, texOptSlotPresets);
+            }
 
             EditorGUILayout.LabelField(
                 L("Original textures stay untouched — you can raise or lower quality anytime (auto enables Mip Streaming + Kaiser).",
@@ -285,20 +300,21 @@ namespace VrcRadialMenuStudio
                   "元画像は変更されず、いつでも画質を上げ下げできます（Mip Streaming + Kaiser自動有効）。"),
                 EditorStyles.wordWrappedMiniLabel);
 
-            int targetRes = resPresets[Mathf.Clamp(texOptSelectedPresetIdx, 0, resPresets.Length - 1)];
+            int targetRes = slotPreset.maxSize;
+            bool useCrunchForSlot = slotPreset.useCrunch;
 
-            EnsureTexOptExceptionsLoaded();
-            DrawTextureQualityExceptionsBlock();
+            DrawTextureQualityExceptionsBlock(node, slotKey);
 
-            var excMap = BuildExceptionTextureQualityMap();
+            var allExcMap = BuildExceptionTextureQualityMap(null);
             EditorGUILayout.BeginHorizontal();
             GUI.enabled = !EditorApplication.isPlaying && cachedTexOptCount > 0;
             GUI.backgroundColor = new Color(0.55f, 0.85f, 0.72f);
             if (GUILayout.Button(L($"Apply to Slot ({targetRes})", $"Применить к слоту ({targetRes})", $"この枠に適用 ({targetRes})"), EditorStyles.miniButton, GUILayout.Height(21)))
             {
                 var paths = CollectUniqueTextureAssetPathsForNode(node);
-                int excHit = paths.Count(p => excMap.ContainsKey(p));
-                int changed = ApplyTextureQualitySettingsWithExceptions(paths, targetRes, texOptUseCrunch, excMap);
+                int excHit = paths.Count(p => allExcMap.ContainsKey(p));
+                int changed = ApplyTextureQualitySettingsWithExceptions(paths, targetRes, useCrunchForSlot, allExcMap);
+                texOptDirtySlotKeys.Remove(slotKey);
                 cachedTexOptSignature = -1;
                 ShowNotification(new GUIContent(excHit > 0
                     ? L($"Updated {changed}/{paths.Count} textures ({targetRes}px, {excHit} exc.)", $"Обновлено: {changed}/{paths.Count} ({targetRes}px, искл.: {excHit})", $"更新: {changed}/{paths.Count} ({targetRes}px, 例外: {excHit})")
@@ -309,20 +325,22 @@ namespace VrcRadialMenuStudio
             if (GUILayout.Button(L($"Apply to Whole Avatar ({targetRes})", $"Ко всему аватару ({targetRes})", $"アバター全体 ({targetRes})"), EditorStyles.miniButton, GUILayout.Height(21)))
             {
                 var allPaths = CollectAllAvatarTextureAssetPaths();
-                int excHit = allPaths.Count(p => excMap.ContainsKey(p));
+                int excHit = allPaths.Count(p => allExcMap.ContainsKey(p));
                 string excLineEn = excHit > 0 ? $"\nExceptions preserved: {excHit} texture(s) will use their custom quality." : string.Empty;
                 string excLineRu = excHit > 0 ? $"\nИсключения учтены: {excHit} текс. получат своё заданное качество." : string.Empty;
                 string excLineJp = excHit > 0 ? $"\n例外設定: {excHit} 枚には個別設定が適用されます。" : string.Empty;
                 if (allPaths.Count > 0 && EditorUtility.DisplayDialog(
                     L("Apply Texture Quality to Avatar", "Изменить качество текстур аватара", "アバター全体のテクスチャ品質"),
-                    L($"Found {allPaths.Count} texture(s) in Assets on this avatar.\nSet max size = {targetRes}px{(texOptUseCrunch ? " + Crunch" : "")}, Mip Streaming & Kaiser?{excLineEn}",
-                      $"Найдено текстур аватара в Assets: {allPaths.Count} шт.\nУстановить макс. размер {targetRes}px{(texOptUseCrunch ? " + Crunch" : "")}, Mip Streaming и Kaiser?{excLineRu}\n\nЭто обратимо — позже можно выбрать другое качество.",
-                      $"対象テクスチャ {allPaths.Count} 枚を {targetRes}px{(texOptUseCrunch ? " + Crunch" : "")} に設定しますか？{excLineJp}"),
+                    L($"Found {allPaths.Count} texture(s) in Assets on this avatar.\nSet max size = {targetRes}px{(useCrunchForSlot ? " + Crunch" : "")}, Mip Streaming & Kaiser?{excLineEn}",
+                      $"Найдено текстур аватара в Assets: {allPaths.Count} шт.\nУстановить макс. размер {targetRes}px{(useCrunchForSlot ? " + Crunch" : "")}, Mip Streaming и Kaiser?{excLineRu}\n\nЭто обратимо — позже можно выбрать другое качество.",
+                      $"対象テクスチャ {allPaths.Count} 枚を {targetRes}px{(useCrunchForSlot ? " + Crunch" : "")} に設定しますか？{excLineJp}"),
                     L("Apply", "Применить", "適用"),
                     L("Cancel", "Отмена", "キャンセル")))
                 {
-                    int changed = ApplyTextureQualitySettingsWithExceptions(allPaths, targetRes, texOptUseCrunch, excMap);
-                    texOptExceptionsDirty = false;
+                    int changed = ApplyTextureQualitySettingsWithExceptions(allPaths, targetRes, useCrunchForSlot, allExcMap);
+                    texOptDirtySlotKeys.Clear();
+                    texOptSlotPresets.Clear();
+                    VrcRadialMenuBuilder.SaveSlotTexturePresets(avatarRoot, outputBaseFolder, texOptSlotPresets);
                     cachedTexOptSignature = -1;
                     ShowNotification(new GUIContent(excHit > 0
                         ? L($"Avatar updated: {changed}/{allPaths.Count} ({excHit} exc.)", $"Обновлено: {changed}/{allPaths.Count} (искл.: {excHit})", $"更新完了: {changed}/{allPaths.Count} (例外: {excHit})")
@@ -468,47 +486,159 @@ namespace VrcRadialMenuStudio
             return (float)(totalBytes / (1024.0 * 1024.0));
         }
 
+        private static string GetSlotTexOptKey(RadialMenuNode node)
+        {
+            if (node == null) return string.Empty;
+            string p = node.ActiveParameterName;
+            if (!string.IsNullOrEmpty(p)) return p;
+            return RadialRichTextUtility.StripRichText(node.title ?? string.Empty);
+        }
+
+        private RadialSlotTexturePreset GetOrInitSlotTexturePreset(RadialMenuNode node, string slotKey)
+        {
+            if (texOptSlotPresets == null) texOptSlotPresets = new List<RadialSlotTexturePreset>();
+            var existing = texOptSlotPresets.FirstOrDefault(p => p != null && string.Equals(p.slotKey, slotKey, StringComparison.Ordinal));
+            if (existing != null) return existing;
+
+            // Автоопределение текущего качества текстур именно этого слота
+            int detectedSize = 1024;
+            bool detectedCrunch = true;
+            var slotPaths = CollectUniqueTextureAssetPathsForNode(node);
+            if (slotPaths.Count > 0)
+            {
+                int maxFound = 0;
+                int crunchCount = 0;
+                int nonNormalCount = 0;
+                foreach (var ap in slotPaths)
+                {
+                    if (!(AssetImporter.GetAtPath(ap) is TextureImporter ti)) continue;
+                    int s = ti.GetDefaultPlatformTextureSettings().maxTextureSize;
+                    var pc = ti.GetPlatformTextureSettings("Standalone");
+                    if (pc.overridden) s = pc.maxTextureSize;
+                    if (s > maxFound) maxFound = s;
+                    if (ti.textureType != TextureImporterType.NormalMap)
+                    {
+                        nonNormalCount++;
+                        bool cr = pc.overridden ? pc.crunchedCompression : ti.GetDefaultPlatformTextureSettings().crunchedCompression;
+                        if (cr) crunchCount++;
+                    }
+                }
+                if (maxFound <= 512 && maxFound > 0) detectedSize = 512;
+                else if (maxFound <= 1024 && maxFound > 0) detectedSize = 1024;
+                else if (maxFound <= 2048 && maxFound > 0) detectedSize = 2048;
+                else if (maxFound > 2048) detectedSize = 4096;
+                if (nonNormalCount > 0)
+                    detectedCrunch = crunchCount * 2 >= nonNormalCount;
+            }
+
+            var created = new RadialSlotTexturePreset { slotKey = slotKey, maxSize = detectedSize, useCrunch = detectedCrunch };
+            texOptSlotPresets.Add(created);
+            return created;
+        }
+
+        private string FindOwnerSlotKeyForObjectPath(string objPath)
+        {
+            if (string.IsNullOrEmpty(objPath) || rootMenu == null || avatarRoot == null) return string.Empty;
+            string matched = string.Empty;
+            void Walk(RadialMenuNode folder)
+            {
+                if (folder?.children == null || !string.IsNullOrEmpty(matched)) return;
+                foreach (var c in folder.children)
+                {
+                    if (c == null || c.slotKind == RadialSlotKind.Empty) continue;
+                    if (c.slotKind == RadialSlotKind.ItemOrOutfit && c.targetObjects != null)
+                    {
+                        foreach (var g in c.targetObjects)
+                        {
+                            if (g == null) continue;
+                            string rp = AnimationUtility.CalculateTransformPath(g.transform, avatarRoot.transform);
+                            if (!string.IsNullOrEmpty(rp) &&
+                                (string.Equals(objPath, rp, StringComparison.Ordinal) ||
+                                 objPath.StartsWith(rp + "/", StringComparison.Ordinal)))
+                            {
+                                matched = GetSlotTexOptKey(c);
+                                return;
+                            }
+                        }
+                    }
+                    else if (c.IsFolder)
+                    {
+                        Walk(c);
+                    }
+                }
+            }
+            Walk(rootMenu);
+            return matched;
+        }
+
         private void EnsureTexOptExceptionsLoaded()
         {
             if (cachedTexOptAvatar != avatarRoot)
             {
                 cachedTexOptAvatar = avatarRoot;
-                texOptExceptionsDirty = false;
+                texOptDirtySlotKeys.Clear();
                 texOptExceptions = avatarRoot != null
                     ? VrcRadialMenuBuilder.LoadTextureQualityExceptions(avatarRoot, outputBaseFolder)
                     : new List<RadialTextureQualityException>();
+                texOptSlotPresets = avatarRoot != null
+                    ? VrcRadialMenuBuilder.LoadSlotTexturePresets(avatarRoot, outputBaseFolder)
+                    : new List<RadialSlotTexturePreset>();
+
+                // Авто-привязка старых исключений без ownerSlotKey к соответствующему слоту (например, Shinano_LightBlue/Dress -> LightBlue)
+                bool migrated = false;
+                foreach (var ex in texOptExceptions)
+                {
+                    if (ex != null && string.IsNullOrEmpty(ex.ownerSlotKey) && !string.IsNullOrEmpty(ex.targetObjectPath))
+                    {
+                        string owner = FindOwnerSlotKeyForObjectPath(ex.targetObjectPath);
+                        if (!string.IsNullOrEmpty(owner))
+                        {
+                            ex.ownerSlotKey = owner;
+                            migrated = true;
+                        }
+                    }
+                }
+                if (migrated && avatarRoot != null)
+                    VrcRadialMenuBuilder.SaveTextureQualityExceptions(avatarRoot, outputBaseFolder, texOptExceptions);
             }
             if (texOptExceptions == null)
                 texOptExceptions = new List<RadialTextureQualityException>();
+            if (texOptSlotPresets == null)
+                texOptSlotPresets = new List<RadialSlotTexturePreset>();
         }
 
-        private void DrawTextureQualityExceptionsBlock()
+        private void DrawTextureQualityExceptionsBlock(RadialMenuNode node, string slotKey)
         {
             int[] excSizes = { 512, 1024, 2048, 4096 };
             string[] excLabels = { "512", "1024", "2048", "4096" };
 
+            var slotExceptions = texOptExceptions
+                .Where(e => e != null && string.Equals(e.ownerSlotKey ?? string.Empty, slotKey ?? string.Empty, StringComparison.Ordinal))
+                .ToList();
+            bool slotDirty = texOptDirtySlotKeys.Contains(slotKey);
+
             EditorGUILayout.Space(3);
             EditorGUILayout.BeginHorizontal();
-            bool open = showTexOptExceptionsFoldout || texOptExceptions.Count > 0;
+            bool open = showTexOptExceptionsFoldout || slotExceptions.Count > 0;
             bool nextOpen = EditorGUILayout.Foldout(
                 open,
-                L($"🛡 Quality Exceptions ({texOptExceptions.Count})",
-                  $"🛡 Исключения качества ({texOptExceptions.Count})",
-                  $"🛡 画質例外リスト ({texOptExceptions.Count})"),
+                L($"🛡 Slot Quality Exceptions ({slotExceptions.Count})",
+                  $"🛡 Исключения качества этого слота ({slotExceptions.Count})",
+                  $"🛡 この枠の画質例外 ({slotExceptions.Count})"),
                 true);
             if (nextOpen != open)
                 showTexOptExceptionsFoldout = nextOpen;
-            if (texOptExceptions.Count > 0)
+            if (slotExceptions.Count > 0)
             {
                 GUI.enabled = !EditorApplication.isPlaying;
-                GUI.backgroundColor = texOptExceptionsDirty
+                GUI.backgroundColor = slotDirty
                     ? new Color(0.36f, 0.88f, 0.56f)
                     : new Color(0.56f, 0.80f, 0.72f);
-                string applyExcLbl = texOptExceptionsDirty
+                string applyExcLbl = slotDirty
                     ? L("Apply *", "Применить *", "適用 *")
                     : L("Apply", "Применить", "適用");
                 if (GUILayout.Button(applyExcLbl, EditorStyles.miniButton, GUILayout.Width(86)))
-                    ApplyAllExceptionsImmediately();
+                    ApplySlotExceptionsImmediately(slotKey);
                 GUI.backgroundColor = Color.white;
                 GUI.enabled = true;
             }
@@ -526,9 +656,9 @@ namespace VrcRadialMenuStudio
             EditorGUI.DrawRect(new Rect(excDropRect.xMax - 1f, excDropRect.y, 1f, excDropRect.height), borderCol);
             GUI.Label(
                 new Rect(excDropRect.x + 6f, excDropRect.y + 2f, excDropRect.width - 12f, excDropRect.height - 4f),
-                L("⬇ Drag & Drop an avatar object (face/hair), Material, or Texture here — then click Apply",
-                  "⬇ Перетащи объект аватара (лицо/волосы), материал или текстуру — затем нажми «Применить»",
-                  "⬇ オブジェクト・マテリアル・テクスチャをD&Dして「適用」を押してください"),
+                L("⬇ Drag & Drop an object, Material, or Texture for this slot — then click Apply",
+                  "⬇ Перетащи объект, материал или текстуру для этого слота — затем нажми «Применить»",
+                  "⬇ この枠の対象オブジェクト・マテリアル・テクスチャをD&Dして「適用」"),
                 new GUIStyle(EditorStyles.centeredGreyMiniLabel) { wordWrap = true, normal = { textColor = new Color(0.84f, 0.90f, 0.95f) } });
 
             if (!EditorApplication.isPlaying && (ee.type == EventType.DragUpdated || ee.type == EventType.DragPerform) && excDropRect.Contains(ee.mousePosition))
@@ -543,24 +673,24 @@ namespace VrcRadialMenuStudio
                         bool anyAdded = false;
                         foreach (var obj in dropped)
                         {
-                            if (TryAddTextureQualityException(obj, out _))
+                            if (TryAddTextureQualityException(obj, slotKey, out _))
                                 anyAdded = true;
                         }
                         if (anyAdded)
                         {
                             VrcRadialMenuBuilder.SaveTextureQualityExceptions(avatarRoot, outputBaseFolder, texOptExceptions);
-                            texOptExceptionsDirty = true;
+                            texOptDirtySlotKeys.Add(slotKey);
                         }
                     }
                     ee.Use();
                 }
             }
 
-            int remIdx = -1;
+            RadialTextureQualityException toRemove = null;
             bool modified = false;
-            for (int i = 0; i < texOptExceptions.Count; i++)
+            for (int i = 0; i < slotExceptions.Count; i++)
             {
-                var ex = texOptExceptions[i];
+                var ex = slotExceptions[i];
                 if (ex == null) continue;
                 EditorGUILayout.BeginHorizontal();
                 string label = string.IsNullOrWhiteSpace(ex.displayName)
@@ -603,20 +733,20 @@ namespace VrcRadialMenuStudio
 
                 GUI.backgroundColor = new Color(0.92f, 0.48f, 0.48f);
                 if (GUILayout.Button("×", EditorStyles.miniButton, GUILayout.Width(20)))
-                    remIdx = i;
+                    toRemove = ex;
                 GUI.backgroundColor = Color.white;
                 EditorGUILayout.EndHorizontal();
             }
 
-            if (remIdx >= 0)
+            if (toRemove != null)
             {
-                texOptExceptions.RemoveAt(remIdx);
+                texOptExceptions.Remove(toRemove);
                 modified = true;
             }
             if (modified)
             {
                 VrcRadialMenuBuilder.SaveTextureQualityExceptions(avatarRoot, outputBaseFolder, texOptExceptions);
-                texOptExceptionsDirty = true;
+                texOptDirtySlotKeys.Add(slotKey);
             }
         }
 
@@ -636,19 +766,21 @@ namespace VrcRadialMenuStudio
             return null;
         }
 
-        private bool TryAddTextureQualityException(UnityEngine.Object obj, out RadialTextureQualityException created)
+        private bool TryAddTextureQualityException(UnityEngine.Object obj, string ownerSlotKey, out RadialTextureQualityException created)
         {
             created = null;
             if (obj == null) return false;
+            string effSlot = ownerSlotKey ?? string.Empty;
             if (obj is GameObject go)
             {
                 if (avatarRoot != null && go != avatarRoot && go.transform.IsChildOf(avatarRoot.transform))
                 {
                     string rp = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
-                    if (texOptExceptions.Any(e => e != null && string.Equals(e.targetObjectPath, rp, StringComparison.Ordinal)))
+                    if (texOptExceptions.Any(e => e != null && string.Equals(e.ownerSlotKey ?? string.Empty, effSlot, StringComparison.Ordinal) && string.Equals(e.targetObjectPath, rp, StringComparison.Ordinal)))
                         return false;
                     created = new RadialTextureQualityException
                     {
+                        ownerSlotKey = effSlot,
                         targetObjectPath = rp,
                         displayName = go.name,
                         maxSize = 2048,
@@ -661,10 +793,11 @@ namespace VrcRadialMenuStudio
                 if (!string.IsNullOrEmpty(goPath))
                 {
                     string guid = AssetDatabase.AssetPathToGUID(goPath);
-                    if (!string.IsNullOrEmpty(guid) && !texOptExceptions.Any(e => e != null && string.Equals(e.targetAssetGuid, guid, StringComparison.Ordinal)))
+                    if (!string.IsNullOrEmpty(guid) && !texOptExceptions.Any(e => e != null && string.Equals(e.ownerSlotKey ?? string.Empty, effSlot, StringComparison.Ordinal) && string.Equals(e.targetAssetGuid, guid, StringComparison.Ordinal)))
                     {
                         created = new RadialTextureQualityException
                         {
+                            ownerSlotKey = effSlot,
                             targetAssetGuid = guid,
                             displayName = go.name,
                             maxSize = 2048,
@@ -684,10 +817,11 @@ namespace VrcRadialMenuStudio
                 if (string.IsNullOrEmpty(ap) || !ap.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)) return false;
                 string guid = AssetDatabase.AssetPathToGUID(ap);
                 if (string.IsNullOrEmpty(guid)) return false;
-                if (texOptExceptions.Any(e => e != null && string.Equals(e.targetAssetGuid, guid, StringComparison.Ordinal)))
+                if (texOptExceptions.Any(e => e != null && string.Equals(e.ownerSlotKey ?? string.Empty, effSlot, StringComparison.Ordinal) && string.Equals(e.targetAssetGuid, guid, StringComparison.Ordinal)))
                     return false;
                 created = new RadialTextureQualityException
                 {
+                    ownerSlotKey = effSlot,
                     targetAssetGuid = guid,
                     displayName = obj.name,
                     maxSize = 2048,
@@ -771,37 +905,21 @@ namespace VrcRadialMenuStudio
             return paths;
         }
 
-        private void ApplySingleExceptionImmediately(RadialTextureQualityException ex)
-        {
-            if (ex == null || EditorApplication.isPlaying) return;
-            var paths = CollectTexturePathsForException(ex);
-            if (paths.Count == 0) return;
-
-            int changed = ApplyTextureQualitySettingsWithExceptions(paths, ex.maxSize, ex.useCrunch, null);
-            cachedTexOptSignature = -1;
-            string name = string.IsNullOrWhiteSpace(ex.displayName) ? ex.targetObjectPath : ex.displayName;
-            string crLbl = ex.useCrunch ? "+Crunch" : L("No Crunch", "без Crunch", "Crunch無");
-            ShowNotification(new GUIContent(L(
-                $"{name}: {changed}/{paths.Count} tex → {ex.maxSize}px ({crLbl})",
-                $"{name}: {changed}/{paths.Count} текс. → {ex.maxSize}px ({crLbl})",
-                $"{name}: {changed}/{paths.Count}枚 → {ex.maxSize}px ({crLbl})")));
-        }
-
-        private void ApplyAllExceptionsImmediately()
+        private void ApplySlotExceptionsImmediately(string slotKey)
         {
             if (texOptExceptions == null || texOptExceptions.Count == 0 || EditorApplication.isPlaying) return;
-            var excMap = BuildExceptionTextureQualityMap();
+            var excMap = BuildExceptionTextureQualityMap(slotKey);
             if (excMap.Count == 0) return;
             int changed = ApplyTextureQualitySettingsWithExceptions(excMap.Keys, 2048, false, excMap);
-            texOptExceptionsDirty = false;
+            texOptDirtySlotKeys.Remove(slotKey);
             cachedTexOptSignature = -1;
             ShowNotification(new GUIContent(L(
-                $"Exceptions applied: {changed}/{excMap.Count} textures updated",
-                $"Исключения применены: обновлено {changed}/{excMap.Count} текс.",
-                $"例外を適用しました: {changed}/{excMap.Count} 枚更新")));
+                $"Slot exceptions applied: {changed}/{excMap.Count} textures updated",
+                $"Исключения слота применены: обновлено {changed}/{excMap.Count} текс.",
+                $"この枠の例外を適用しました: {changed}/{excMap.Count} 枚更新")));
         }
 
-        private Dictionary<string, (int maxSize, bool useCrunch)> BuildExceptionTextureQualityMap()
+        private Dictionary<string, (int maxSize, bool useCrunch)> BuildExceptionTextureQualityMap(string filterSlotKey = null)
         {
             var map = new Dictionary<string, (int maxSize, bool useCrunch)>(StringComparer.OrdinalIgnoreCase);
             if (texOptExceptions == null || texOptExceptions.Count == 0) return map;
@@ -818,6 +936,8 @@ namespace VrcRadialMenuStudio
             foreach (var ex in texOptExceptions)
             {
                 if (ex == null) continue;
+                if (filterSlotKey != null && !string.Equals(ex.ownerSlotKey ?? string.Empty, filterSlotKey, StringComparison.Ordinal))
+                    continue;
                 var paths = CollectTexturePathsForException(ex);
                 foreach (var p in paths)
                     RegisterPath(p, ex.maxSize, ex.useCrunch);
