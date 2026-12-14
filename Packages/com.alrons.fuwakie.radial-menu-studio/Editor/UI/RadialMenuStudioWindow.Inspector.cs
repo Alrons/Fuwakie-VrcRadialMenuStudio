@@ -886,9 +886,14 @@ namespace VrcRadialMenuStudio
         private void DrawBlendShapesCard(RadialMenuNode node)
         {
             if (node.blendShapeRules == null) node.blendShapeRules = new List<RadialBlendShapeRule>();
+            var detectedExt = GetCachedNodeExternalBlendShapes(node);
+
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField($"🎭 BlendShapes ({node.blendShapeRules.Count})", EditorStyles.boldLabel);
+            string bsHeader = detectedExt.Count > 0
+                ? $"🎭 BlendShapes ({node.blendShapeRules.Count} + {detectedExt.Count} MA/FX)"
+                : $"🎭 BlendShapes ({node.blendShapeRules.Count})";
+            EditorGUILayout.LabelField(bsHeader, EditorStyles.boldLabel);
             if (previewOrigBlendShapes.Count > 0)
             {
                 bool prevResetBsChanged = GUI.changed;
@@ -934,6 +939,97 @@ namespace VrcRadialMenuStudio
             GUI.changed = prevCapBsChanged;
             EditorGUILayout.EndHorizontal();
 
+            if (detectedExt.Count > 0)
+            {
+                EditorGUILayout.Space(2);
+                Color prevBg = GUI.backgroundColor;
+                GUI.backgroundColor = new Color(0.86f, 0.93f, 1.0f);
+                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+                GUI.backgroundColor = prevBg;
+
+                EditorGUILayout.BeginHorizontal();
+                bool prevFoldChanged = GUI.changed;
+                bool nextFold = EditorGUILayout.Foldout(
+                    showExternalBsFoldout,
+                    L($"🧩 Detected on outfit ({detectedExt.Count})", $"🧩 Найдено в системе одежды ({detectedExt.Count})", $"🧩 衣装システムで検出 ({detectedExt.Count})"),
+                    true,
+                    EditorStyles.foldoutHeader);
+                if (nextFold != showExternalBsFoldout)
+                {
+                    showExternalBsFoldout = nextFold;
+                    GUI.changed = prevFoldChanged;
+                }
+
+                int missingCount = detectedExt.Count(ext => !node.blendShapeRules.Any(r => r != null && r.targetRenderer == ext.smr && string.Equals(r.blendShapeName, ext.bsName, StringComparison.Ordinal)));
+                GUI.enabled = missingCount > 0;
+                GUI.backgroundColor = new Color(0.56f, 0.88f, 0.72f);
+                if (GUILayout.Button(L("📥 Import All", "📥 Импортировать все", "📥 すべて取込"), EditorStyles.miniButton, GUILayout.Width(132), GUILayout.Height(19)))
+                {
+                    foreach (var ext in detectedExt)
+                    {
+                        var ex = node.blendShapeRules.FirstOrDefault(x => x != null && x.targetRenderer == ext.smr && string.Equals(x.blendShapeName, ext.bsName, StringComparison.Ordinal));
+                        if (ex == null)
+                        {
+                            node.blendShapeRules.Add(new RadialBlendShapeRule
+                            {
+                                targetRenderer = ext.smr,
+                                targetRendererPath = ext.relPath,
+                                blendShapeName = ext.bsName,
+                                valueWhenOn = ext.weight,
+                                valueWhenOff = 0f
+                            });
+                        }
+                    }
+                    node.isSaved = false;
+                    RepaintAllStudioViews();
+                }
+                GUI.backgroundColor = prevBg;
+                GUI.enabled = true;
+                EditorGUILayout.EndHorizontal();
+
+                if (showExternalBsFoldout)
+                {
+                    EditorGUILayout.LabelField(
+                        L("Driven by an outfit system (Modular Avatar Shape Changer / FX) so weights may read 0 in Scene. Import them to edit or override in the Radial Menu.",
+                          "Управляются системой одежды (Modular Avatar Shape Changer / FX), поэтому в сцене на теле могут быть 0. Можно импортировать в слот для ручной правки.",
+                          "衣装システム（MA Shape Changer / FX）で制御されているためシーン上では0表示になる場合があります。取込で手動調整できます。"),
+                        EditorStyles.wordWrappedMiniLabel);
+
+                    foreach (var ext in detectedExt)
+                    {
+                        bool alreadyAdded = node.blendShapeRules.Any(r => r != null && r.targetRenderer == ext.smr && string.Equals(r.blendShapeName, ext.bsName, StringComparison.Ordinal));
+                        EditorGUILayout.BeginHorizontal();
+                        string wStr = ext.isDelete ? "Delete→100" : $"{ext.weight:0}";
+                        string smrName = ext.smr != null ? ext.smr.name : "?";
+                        EditorGUILayout.LabelField($"• {ext.bsName}  [{wStr}]  ({smrName})  [{ext.sourceTag}]", EditorStyles.miniLabel);
+                        if (alreadyAdded)
+                        {
+                            GUILayout.Label("✓", EditorStyles.centeredGreyMiniLabel, GUILayout.Width(24));
+                        }
+                        else
+                        {
+                            GUI.backgroundColor = new Color(0.56f, 0.88f, 0.72f);
+                            if (GUILayout.Button("+", EditorStyles.miniButton, GUILayout.Width(24), GUILayout.Height(17)))
+                            {
+                                node.blendShapeRules.Add(new RadialBlendShapeRule
+                                {
+                                    targetRenderer = ext.smr,
+                                    targetRendererPath = ext.relPath,
+                                    blendShapeName = ext.bsName,
+                                    valueWhenOn = ext.weight,
+                                    valueWhenOff = 0f
+                                });
+                                node.isSaved = false;
+                                RepaintAllStudioViews();
+                            }
+                            GUI.backgroundColor = prevBg;
+                        }
+                        EditorGUILayout.EndHorizontal();
+                    }
+                }
+                EditorGUILayout.EndVertical();
+            }
+
             string[] meshNames = avatarBlendShapeRenderers.Select(r => r != null ? r.name : "(Missing)").ToArray();
             int remBs = -1;
             for (int i = 0; i < node.blendShapeRules.Count; i++)
@@ -961,10 +1057,11 @@ namespace VrcRadialMenuStudio
                 if (GUI.Button(pr, string.IsNullOrEmpty(rule.blendShapeName) ? "🔍 Select BlendShape..." : "🎭 " + rule.blendShapeName, EditorStyles.popup))
                 {
                     int ci = i;
+                    var extTags = BuildExternalShapeTagsForRenderer(rule.targetRenderer, node);
                     PopupWindow.Show(pr, new SearchableBlendShapePopup(rule.targetRenderer, rule.blendShapeName, picked =>
                     {
                         if (ci < node.blendShapeRules.Count) { node.blendShapeRules[ci].blendShapeName = picked; Repaint(); }
-                    }));
+                    }, extTags));
                 }
 
                 EditorGUI.BeginChangeCheck();
@@ -1340,13 +1437,14 @@ namespace VrcRadialMenuStudio
             Rect pr = EditorGUILayout.GetControlRect(false, 22f);
             if (GUI.Button(pr, string.IsNullOrEmpty(node.radialBlendShapeName) ? L("🔍 Pick BlendShape...", "🔍 Выбрать BlendShape...", "🔍 BlendShapeを選択...") : "🎭 " + node.radialBlendShapeName, EditorStyles.popup))
             {
+                var extTags = BuildExternalShapeTagsForRenderer(node.radialBlendShapeRenderer, node);
                 PopupWindow.Show(pr, new SearchableBlendShapePopup(node.radialBlendShapeRenderer, node.radialBlendShapeName, picked =>
                 {
                     node.radialBlendShapeName = picked;
                     if (string.IsNullOrEmpty(node.title) || node.title == "Body Shape" || node.title.StartsWith("Slot ")) node.title = picked;
                     node.isSaved = false;
                     Repaint();
-                }));
+                }, extTags));
             }
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.EndVertical();
@@ -2420,18 +2518,43 @@ namespace VrcRadialMenuStudio
         private void OpenCapturePopup(Rect r, RadialMenuNode node)
         {
             var found = new List<CaptureBlendShapesPopup.Entry>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+
+            if (node != null && node.targetObjects != null)
+            {
+                foreach (var go in node.targetObjects)
+                {
+                    if (go != null)
+                        CollectExternalBlendShapesFromScope(go, false, found, seen);
+                }
+            }
+
+            if (avatarRoot != null)
+                CollectExternalBlendShapesFromScope(avatarRoot, true, found, seen);
+
             foreach (var smr in avatarBlendShapeRenderers)
             {
-                if (smr == null || smr.sharedMesh == null) continue;
+                if (smr == null || smr.sharedMesh == null || avatarRoot == null) continue;
                 string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
                 for (int i = 0; i < smr.sharedMesh.blendShapeCount; i++)
                 {
                     float w = smr.GetBlendShapeWeight(i);
                     if (w <= 0.1f) continue;
-                    found.Add(new CaptureBlendShapesPopup.Entry { smr = smr, relPath = rp, bsName = smr.sharedMesh.GetBlendShapeName(i), weight = w, selected = true });
+                    string bsName = smr.sharedMesh.GetBlendShapeName(i);
+                    if (!seen.Add(rp + "\n" + bsName)) continue;
+                    found.Add(new CaptureBlendShapesPopup.Entry { smr = smr, relPath = rp, bsName = bsName, weight = w, selected = true });
                 }
             }
-            if (found.Count == 0) { ShowNotification(new GUIContent(L("No non-zero BlendShapes in Scene.", "Нет ненулевых BlendShapes в сцене.", "0より大きいBlendShapeなし"))); return; }
+
+            if (found.Count == 0)
+            {
+                ShowNotification(new GUIContent(L(
+                    "No non-zero or MA Shape Changer BlendShapes found.",
+                    "Нет ненулевых BlendShapes или MA Shape Changer в сцене.",
+                    "0より大きいBlendShapeおよびMA Shape Changerが見つかりません。")));
+                return;
+            }
+
             PopupWindow.Show(r, new CaptureBlendShapesPopup(found, chosen =>
             {
                 foreach (var e in chosen)
@@ -2440,8 +2563,216 @@ namespace VrcRadialMenuStudio
                     if (ex != null) ex.valueWhenOn = e.weight;
                     else node.blendShapeRules.Add(new RadialBlendShapeRule { targetRenderer = e.smr, targetRendererPath = e.relPath, blendShapeName = e.bsName, valueWhenOn = e.weight, valueWhenOff = 0f });
                 }
-                Repaint();
+                node.isSaved = false;
+                RepaintAllStudioViews();
             }));
+        }
+
+        private List<CaptureBlendShapesPopup.Entry> GetCachedNodeExternalBlendShapes(RadialMenuNode node)
+        {
+            if (node == null || avatarRoot == null || node.targetObjects == null || node.targetObjects.Count == 0)
+            {
+                cachedNodeExternalBs.Clear();
+                cachedExternalBsNode = node;
+                return cachedNodeExternalBs;
+            }
+
+            int h = 17;
+            for (int i = 0; i < node.targetObjects.Count; i++)
+            {
+                var go = node.targetObjects[i];
+                h = h * 31 + (go != null ? go.GetInstanceID() : 0);
+            }
+
+            double now = EditorApplication.timeSinceStartup;
+            if (node == cachedExternalBsNode && h == cachedExternalBsTargetHash && (now - cachedExternalBsTime) < 0.6)
+                return cachedNodeExternalBs;
+
+            cachedNodeExternalBs.Clear();
+            cachedExternalBsNode = node;
+            cachedExternalBsTargetHash = h;
+            cachedExternalBsTime = now;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var go in node.targetObjects)
+            {
+                if (go != null)
+                    CollectExternalBlendShapesFromScope(go, false, cachedNodeExternalBs, seen);
+            }
+            return cachedNodeExternalBs;
+        }
+
+        private Dictionary<string, string> BuildExternalShapeTagsForRenderer(SkinnedMeshRenderer smr, RadialMenuNode node)
+        {
+            if (smr == null || avatarRoot == null) return null;
+            var all = new List<CaptureBlendShapesPopup.Entry>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+
+            if (node != null && node.targetObjects != null)
+            {
+                foreach (var go in node.targetObjects)
+                {
+                    if (go != null)
+                        CollectExternalBlendShapesFromScope(go, false, all, seen);
+                }
+            }
+            CollectExternalBlendShapesFromScope(avatarRoot, true, all, seen);
+
+            Dictionary<string, string> tags = null;
+            foreach (var e in all)
+            {
+                if (e.smr != smr || string.IsNullOrEmpty(e.bsName) || string.IsNullOrEmpty(e.sourceTag)) continue;
+                if (tags == null) tags = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (!tags.ContainsKey(e.bsName))
+                    tags[e.bsName] = e.isDelete ? e.sourceTag : $"{e.sourceTag}: {e.weight:0}";
+            }
+            return tags;
+        }
+
+        private static GameObject ResolveMaAvatarObjectReference(SerializedProperty objProp, GameObject root)
+        {
+            if (objProp == null || root == null) return null;
+            var targetGo = objProp.FindPropertyRelative("targetObject")?.objectReferenceValue as GameObject;
+            if (targetGo != null && targetGo.transform.IsChildOf(root.transform))
+                return targetGo;
+
+            string refPath = objProp.FindPropertyRelative("referencePath")?.stringValue;
+            if (string.IsNullOrEmpty(refPath)) return null;
+            if (refPath == "$$$AVATAR_ROOT$$$") return root;
+            return root.transform.Find(refPath)?.gameObject;
+        }
+
+        private void CollectExternalBlendShapesFromScope(
+            GameObject scopeRoot,
+            bool requireActiveInHierarchy,
+            List<CaptureBlendShapesPopup.Entry> dst,
+            HashSet<string> seenKeys)
+        {
+            if (scopeRoot == null || avatarRoot == null || dst == null || seenKeys == null) return;
+
+            foreach (var comp in scopeRoot.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null) continue;
+                if (requireActiveInHierarchy)
+                {
+                    if (!comp.gameObject.activeInHierarchy) continue;
+                    if (comp is Behaviour beh && !beh.enabled) continue;
+                }
+
+                string tn = comp.GetType().Name;
+                if (tn == "ModularAvatarShapeChanger")
+                {
+                    var so = new SerializedObject(comp);
+                    var shapesProp = so.FindProperty("m_shapes");
+                    if (shapesProp == null || !shapesProp.isArray) continue;
+
+                    for (int i = 0; i < shapesProp.arraySize; i++)
+                    {
+                        var elem = shapesProp.GetArrayElementAtIndex(i);
+                        string shapeName = elem.FindPropertyRelative("ShapeName")?.stringValue;
+                        if (string.IsNullOrEmpty(shapeName)) continue;
+
+                        int changeType = elem.FindPropertyRelative("ChangeType")?.intValue ?? 0;
+                        float rawVal = elem.FindPropertyRelative("Value")?.floatValue ?? 0f;
+                        bool isDelete = changeType == 0;
+                        if (requireActiveInHierarchy && !isDelete && rawVal <= 0.1f) continue;
+
+                        var targetGo = ResolveMaAvatarObjectReference(elem.FindPropertyRelative("Object"), avatarRoot);
+                        var smr = targetGo != null ? targetGo.GetComponent<SkinnedMeshRenderer>() : null;
+                        if (smr == null || smr.sharedMesh == null) continue;
+                        if (smr.sharedMesh.GetBlendShapeIndex(shapeName) < 0) continue;
+
+                        string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
+                        if (!seenKeys.Add(rp + "\n" + shapeName)) continue;
+
+                        dst.Add(new CaptureBlendShapesPopup.Entry
+                        {
+                            smr = smr,
+                            relPath = rp,
+                            bsName = shapeName,
+                            weight = isDelete ? 100f : Mathf.Clamp(rawVal, 0f, 100f),
+                            selected = true,
+                            sourceTag = isDelete ? "MA Delete" : "MA Shape",
+                            isDelete = isDelete
+                        });
+                    }
+                }
+                else if (tn == "RemoveMeshByBlendShape")
+                {
+                    var smr = comp.GetComponent<SkinnedMeshRenderer>();
+                    if (smr == null || smr.sharedMesh == null) continue;
+
+                    var so = new SerializedObject(comp);
+                    var namesProp = so.FindProperty("blendShapeNames") ?? so.FindProperty("names");
+                    if (namesProp == null || !namesProp.isArray) continue;
+
+                    string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
+                    for (int i = 0; i < namesProp.arraySize; i++)
+                    {
+                        string shapeName = namesProp.GetArrayElementAtIndex(i)?.stringValue;
+                        if (string.IsNullOrEmpty(shapeName) || smr.sharedMesh.GetBlendShapeIndex(shapeName) < 0) continue;
+                        if (!seenKeys.Add(rp + "\n" + shapeName)) continue;
+
+                        dst.Add(new CaptureBlendShapesPopup.Entry
+                        {
+                            smr = smr,
+                            relPath = rp,
+                            bsName = shapeName,
+                            weight = 100f,
+                            selected = true,
+                            sourceTag = "AAO",
+                            isDelete = true
+                        });
+                    }
+                }
+                else if (!requireActiveInHierarchy && tn == "ModularAvatarMergeAnimator")
+                {
+                    var so = new SerializedObject(comp);
+                    var ctrl = so.FindProperty("animator")?.objectReferenceValue as RuntimeAnimatorController;
+                    if (ctrl == null || ctrl.animationClips == null) continue;
+
+                    foreach (var clip in ctrl.animationClips)
+                    {
+                        if (clip == null) continue;
+                        foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+                        {
+                            if (binding.type != typeof(SkinnedMeshRenderer) ||
+                                string.IsNullOrEmpty(binding.propertyName) ||
+                                !binding.propertyName.StartsWith("blendShape.", StringComparison.Ordinal))
+                                continue;
+
+                            var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                            if (curve == null || curve.keys == null || curve.keys.Length == 0) continue;
+
+                            float maxVal = 0f;
+                            for (int k = 0; k < curve.keys.Length; k++)
+                                maxVal = Mathf.Max(maxVal, curve.keys[k].value);
+                            if (maxVal <= 0.1f) continue;
+
+                            Transform tf = string.IsNullOrEmpty(binding.path) ? avatarRoot.transform : avatarRoot.transform.Find(binding.path);
+                            var smr = tf != null ? tf.GetComponent<SkinnedMeshRenderer>() : null;
+                            if (smr == null || smr.sharedMesh == null) continue;
+
+                            string shapeName = binding.propertyName.Substring("blendShape.".Length);
+                            if (smr.sharedMesh.GetBlendShapeIndex(shapeName) < 0) continue;
+
+                            string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
+                            if (!seenKeys.Add(rp + "\n" + shapeName)) continue;
+
+                            dst.Add(new CaptureBlendShapesPopup.Entry
+                            {
+                                smr = smr,
+                                relPath = rp,
+                                bsName = shapeName,
+                                weight = Mathf.Clamp(maxVal, 0f, 100f),
+                                selected = true,
+                                sourceTag = "Outfit FX",
+                                isDelete = false
+                            });
+                        }
+                    }
+                }
+            }
         }
 
         private void ShowHidePickerMenu(RadialMenuNode curNode)

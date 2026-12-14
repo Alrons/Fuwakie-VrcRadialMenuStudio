@@ -12,18 +12,24 @@ namespace VrcRadialMenuStudio
         private readonly SkinnedMeshRenderer smr;
         private readonly string currentName;
         private readonly Action<string> onSelect;
+        private readonly Dictionary<string, string> externalTags;
         private string searchQuery = string.Empty;
         private Vector2 scrollPos;
         private bool focusSearch = true;
 
-        public SearchableBlendShapePopup(SkinnedMeshRenderer renderer, string selected, Action<string> callback)
+        public SearchableBlendShapePopup(
+            SkinnedMeshRenderer renderer,
+            string selected,
+            Action<string> callback,
+            Dictionary<string, string> externalShapeTags = null)
         {
             smr = renderer;
             currentName = selected ?? string.Empty;
             onSelect = callback;
+            externalTags = externalShapeTags;
         }
 
-        public override Vector2 GetWindowSize() => new Vector2(320f, 350f);
+        public override Vector2 GetWindowSize() => new Vector2(360f, 360f);
 
         public override void OnGUI(Rect rect)
         {
@@ -64,12 +70,23 @@ namespace VrcRadialMenuStudio
             for (int i = 0; i < mesh.blendShapeCount; i++)
             {
                 string bsName = mesh.GetBlendShapeName(i);
-                if (!string.IsNullOrEmpty(q) && bsName.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                string extTag = null;
+                bool hasExt = externalTags != null && externalTags.TryGetValue(bsName, out extTag) && !string.IsNullOrEmpty(extTag);
+                if (!string.IsNullOrEmpty(q) &&
+                    bsName.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    (!hasExt || extTag.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0))
+                    continue;
                 float curW = smr.GetBlendShapeWeight(i);
                 bool isCur = string.Equals(bsName, currentName, StringComparison.Ordinal);
 
-                GUI.backgroundColor = isCur ? new Color(0.42f, 0.78f, 1f) : (curW > 0.1f ? new Color(0.82f, 0.96f, 0.82f) : Color.white);
-                string label = curW > 0.1f ? $"{bsName}  [{curW:0}]" : bsName;
+                GUI.backgroundColor = isCur
+                    ? new Color(0.42f, 0.78f, 1f)
+                    : (curW > 0.1f
+                        ? new Color(0.82f, 0.96f, 0.82f)
+                        : (hasExt ? new Color(0.82f, 0.90f, 1.0f) : Color.white));
+                string label = bsName;
+                if (curW > 0.1f) label += $"  [{curW:0}]";
+                if (hasExt) label += $"  [{extTag}]";
                 if (GUILayout.Button(label, EditorStyles.miniButton, GUILayout.Height(20)))
                 {
                     onSelect?.Invoke(bsName);
@@ -93,6 +110,8 @@ namespace VrcRadialMenuStudio
             public string bsName;
             public float weight;
             public bool selected;
+            public string sourceTag;
+            public bool isDelete;
         }
 
         private readonly List<Entry> entries;
@@ -106,7 +125,7 @@ namespace VrcRadialMenuStudio
             onConfirm = confirmCallback;
         }
 
-        public override Vector2 GetWindowSize() => new Vector2(360f, 360f);
+        public override Vector2 GetWindowSize() => new Vector2(430f, 380f);
 
         public override void OnGUI(Rect rect)
         {
@@ -143,9 +162,13 @@ namespace VrcRadialMenuStudio
             {
                 if (!string.IsNullOrEmpty(q) &&
                     e.bsName.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 &&
-                    e.smr.name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+                    (e.smr == null || e.smr.name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) &&
+                    (string.IsNullOrEmpty(e.sourceTag) || e.sourceTag.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0))
                     continue;
-                e.selected = EditorGUILayout.ToggleLeft($"{e.bsName}  [{e.weight:0}]  ({e.smr.name})", e.selected);
+                string wStr = e.isDelete ? "Delete→100" : $"{e.weight:0}";
+                string tagSuffix = !string.IsNullOrEmpty(e.sourceTag) ? $"  [{e.sourceTag}]" : string.Empty;
+                string smrName = e.smr != null ? e.smr.name : "?";
+                e.selected = EditorGUILayout.ToggleLeft($"{e.bsName}  [{wStr}]  ({smrName}){tagSuffix}", e.selected);
             }
             EditorGUILayout.EndScrollView();
 

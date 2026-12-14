@@ -47,6 +47,11 @@ namespace VrcRadialMenuStudio
         private int leftTabIndex = 0;
         private bool showLeftPanel = false;
         private bool showPhysBoneFoldout = false;
+        private bool showExternalBsFoldout = true;
+        private RadialMenuNode cachedExternalBsNode;
+        private int cachedExternalBsTargetHash;
+        private double cachedExternalBsTime = -10.0;
+        private readonly List<CaptureBlendShapesPopup.Entry> cachedNodeExternalBs = new List<CaptureBlendShapesPopup.Entry>();
         private string treeSearch = string.Empty;
         private readonly HashSet<RadialMenuNode> expandedFolders = new HashSet<RadialMenuNode>();
         private string paramSearch = string.Empty;
