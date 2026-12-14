@@ -2296,6 +2296,45 @@ namespace VrcRadialMenuStudio
             }
         }
 
+        internal static List<GameObject> CollectReparentedMaChildObjects(GameObject rootGo, GameObject avatarRoot)
+        {
+            var result = new List<GameObject>();
+            if (rootGo == null || avatarRoot == null) return result;
+            if (rootGo == avatarRoot || !rootGo.transform.IsChildOf(avatarRoot.transform)) return result;
+
+            var added = new HashSet<GameObject> { rootGo };
+            var mergeSubtrees = new List<Transform>();
+
+            foreach (var mb in rootGo.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb == null) continue;
+                string fn = mb.GetType().FullName ?? mb.GetType().Name;
+                if (fn.EndsWith("ModularAvatarBoneProxy", StringComparison.Ordinal))
+                {
+                    if (mb.gameObject != rootGo && added.Add(mb.gameObject))
+                        result.Add(mb.gameObject);
+                }
+                else if (fn.EndsWith("ModularAvatarMergeArmature", StringComparison.Ordinal))
+                {
+                    if (!mergeSubtrees.Contains(mb.transform))
+                        mergeSubtrees.Add(mb.transform);
+                }
+            }
+
+            foreach (var mt in mergeSubtrees)
+            {
+                if (mt == null) continue;
+                foreach (var r in mt.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null || r.gameObject == rootGo) continue;
+                    if (added.Add(r.gameObject))
+                        result.Add(r.gameObject);
+                }
+            }
+
+            return result;
+        }
+
         private static bool FolderContainsNodeRecursive(RadialMenuNode folder, RadialMenuNode target)
         {
             if (folder == null || folder.children == null || target == null) return false;

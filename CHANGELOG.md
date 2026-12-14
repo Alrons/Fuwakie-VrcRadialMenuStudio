@@ -2,11 +2,21 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
-## [Unreleased] (Beta)
-### Changed
+## [1.2.0-beta.1] - 2026-12-15
+### Added
+- **External BlendShape system detection (`ModularAvatarShapeChanger`, Avatar Optimizer `RemoveMeshByBlendShape`, and outfit-scoped `ModularAvatarMergeAnimator` FX clips):**
+  - Outfit BlendShapes driven non-destructively (where live body weights read `0` in Edit Mode) are now automatically detected and listed inside the slot's **BlendShapes** inspector card with one-click individual (`+`) or batch (`Import All`) import.
+  - Upgraded **Capture from Scene** and searchable BlendShape pickers to include and tag externally driven shapes (`[MA Delete]`, `[MA Shape]`, `[AAO]`, `[Outfit FX]`) alongside live Scene weights.
 - Marked package & repository explicitly as **Public Beta** in `README.md`, `package.json`, and `CONTRIBUTING.md`.
-- Configured GitHub Actions release pipeline to automatically publish SemVer prerelease tags (e.g., `v*-beta.N`) as GitHub **Pre-releases** alongside `vpm/index.json` updates.
-- Adopted Pull Request workflow targeting `main` for review before publishing beta builds.
+- Configured GitHub Actions release pipeline to automatically publish SemVer prerelease tags (e.g., `v*-beta.N`) as GitHub **Pre-releases** alongside `vpm/index.json` updates, with a Pull Request workflow targeting `main`.
+
+### Fixed
+- **Basic Dissolve Lite for complex lilToon outfits (`Fur`, `Lite`, `Refraction/Gem`, `IDMask`):**
+  - Stock `lilToonFur` slots (without full Fuwakie FurDissolve) now preserve their fluffy fur shader and vanish cleanly at their vertical bounds instead of losing fur or getting stuck visible.
+  - `lilToonLite` materials automatically upgrade to full dissolve-capable lilToon Cutout/Transparent variants, while `Refraction` / `Gem` materials stay intact at rest and use cutout dissolve twins even inside single-dial Color Variant slots.
+  - Clears lingering `_IDMaskControlsDissolve` / `_DissolveMask` overrides and guarantees a valid noise texture so no mesh sub-parts stay stuck mid-dissolve.
+- **Modular Avatar `MergeArmature` / `BoneProxy` reparented accessories:** Toggling or dissolving an outfit prefab now also animates child accessories reparented onto avatar bones (`ModularAvatarBoneProxy` and renderer-bearing nodes inside `ModularAvatarMergeArmature`) so attached props never remain floating behind.
+- **Modular Avatar FX priority refined (`layerPriority = 1`):** Overrides default-priority (`0`) avatar and outfit toggles while leaving higher-priority FX overlays (such as custom AFK / locomotion addons) unobstructed.
 
 ## [1.1.2] - 2026-12-14
 ### Fixed
