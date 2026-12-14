@@ -22,6 +22,12 @@ namespace VrcRadialMenuStudio
                     bool effOn = (invertedObjects != null && invertedObjects.Contains(go)) ? !turnOn : turnOn;
                     string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(effOn ? 1f : 0f));
+
+                    foreach (var repGo in CollectReparentedMaChildObjects(go, avatarRoot))
+                    {
+                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), ConstantCurve(effOn ? 1f : 0f));
+                    }
                 }
             }
 
@@ -114,6 +120,12 @@ namespace VrcRadialMenuStudio
                     string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
                     bool isOn = activeSet.Contains(go) && (forceOffObjs == null || !forceOffObjs.Contains(go));
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(isOn ? 1f : 0f));
+
+                    foreach (var repGo in CollectReparentedMaChildObjects(go, avatarRoot))
+                    {
+                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), ConstantCurve(isOn ? 1f : 0f));
+                    }
                 }
             }
 

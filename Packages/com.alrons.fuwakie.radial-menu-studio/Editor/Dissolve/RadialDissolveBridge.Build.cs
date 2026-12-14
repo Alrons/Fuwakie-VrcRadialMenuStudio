@@ -284,8 +284,10 @@ namespace VrcRadialMenuStudio
             var effPreset = preset ?? CreateLitePreset();
             if (isLil)
             {
-                ConfigureLilToonLiteMaterial(mat, r, avatarRoot, effPreset, forceCutout: false);
+                ConfigureLilToonLiteMaterial(mat, r, avatarRoot, effPreset, forceCutout: false, liteMatFolder: liteMatFolder);
                 string matShaderName = mat.shader != null ? mat.shader.name : string.Empty;
+                bool isStockLilFur = matShaderName.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0
+                                  && matShaderName.IndexOf("Fuwakie", StringComparison.OrdinalIgnoreCase) < 0;
                 bool isFurCutout = matShaderName.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0
                                 && matShaderName.IndexOf("Cutout", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool needsRefractionGemTwin =
@@ -293,7 +295,7 @@ namespace VrcRadialMenuStudio
                     matShaderName.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0;
                 string twinPath = $"{liteMatFolder}/{cloneName}_CutoutAnim.mat";
 
-                if (!isFurCutout && needsRefractionGemTwin)
+                if (!isStockLilFur && !isFurCutout && needsRefractionGemTwin)
                 {
                     Material twin = AssetDatabase.LoadAssetAtPath<Material>(twinPath);
                     if (twin == null)
@@ -308,7 +310,7 @@ namespace VrcRadialMenuStudio
                         twin.CopyPropertiesFromMaterial(mat);
                         twin.name = cloneName + "_CutoutAnim";
                     }
-                    ConfigureLilToonLiteMaterial(twin, r, avatarRoot, effPreset, forceCutout: true);
+                    ConfigureLilToonLiteMaterial(twin, r, avatarRoot, effPreset, forceCutout: true, liteMatFolder: liteMatFolder);
                     EditorUtility.SetDirty(twin);
                 }
                 else if (AssetDatabase.LoadAssetAtPath<Material>(twinPath) != null)
@@ -383,14 +385,17 @@ namespace VrcRadialMenuStudio
             return AssetDatabase.LoadAssetAtPath<Material>(twinPath);
         }
 
-        private static void ConfigureLilToonLiteMaterial(Material mat, Renderer r, GameObject avatarRoot, RadialDissolvePresetSpec preset, bool forceCutout = false)
+        private static void ConfigureLilToonLiteMaterial(Material mat, Renderer r, GameObject avatarRoot, RadialDissolvePresetSpec preset, bool forceCutout = false, string liteMatFolder = null)
         {
             string sn = mat.shader != null ? mat.shader.name : string.Empty;
             bool isFur = sn.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isFurOnly = sn.IndexOf("FurOnly", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isTwoPass = sn.IndexOf("TwoPass", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isLite = sn.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isAlreadyTransparent = sn.IndexOf("Transparent", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isAlreadyCutout = sn.IndexOf("Cutout", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isRefractionOrGem = sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0
+                                  || sn.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isMulti = sn.IndexOf("Multi", StringComparison.OrdinalIgnoreCase) >= 0;
             bool outline = sn.IndexOf("Outline", StringComparison.OrdinalIgnoreCase) >= 0 ||
                            (mat.HasProperty("_UseOutline") && mat.GetFloat("_UseOutline") > 0.5f) ||
@@ -422,11 +427,32 @@ namespace VrcRadialMenuStudio
                 }
                 else
                 {
-                    isFur = false;
+                    // Стоковый lilToonFur без кастомного шейдера не поддерживает Dissolve в pass меха —
+                    // оставляем родной мех нетронутым, он чисто скроется по границам меша в NeedsLiteBoundsTimedFallback.
+                    return;
                 }
             }
 
-            if (!isFur && (forceCutout || (!isAlreadyTransparent && !isAlreadyCutout)))
+            if (!isFur && isLite)
+            {
+                // lilToonLite вырезает весь код Dissolve на уровне компиляции (LIL_LITE) — обновляем до стандартного lilToon Cutout/Transparent.
+                Shader upgraded = (!forceCutout && isAlreadyTransparent)
+                    ? (outline
+                        ? (Shader.Find("Hidden/lilToonTransparentOutline") ?? Shader.Find("_lil/lilToonTransparentOutline") ?? Shader.Find("Hidden/lilToonTransparent"))
+                        : (Shader.Find("Hidden/lilToonTransparent") ?? Shader.Find("_lil/lilToonTransparent") ?? Shader.Find("Hidden/lilToonCutout")))
+                    : (outline
+                        ? (Shader.Find("Hidden/lilToonCutoutOutline") ?? Shader.Find("_lil/lilToonCutoutOutline") ?? Shader.Find("Hidden/lilToonCutout"))
+                        : (Shader.Find("Hidden/lilToonCutout") ?? Shader.Find("_lil/lilToonCutout") ?? Shader.Find("Hidden/lilToonCutoutOutline")));
+                if (upgraded != null)
+                {
+                    FlattenMaterialVariantIfNeeded(mat);
+                    mat.shader = upgraded;
+                    sn = upgraded.name;
+                    isLite = false;
+                }
+            }
+
+            if (!isFur && !isLite && (forceCutout || (!isAlreadyTransparent && !isAlreadyCutout && !isRefractionOrGem)))
             {
                 Shader cutout = outline
                     ? (Shader.Find("Hidden/lilToonCutoutOutline") ?? Shader.Find("_lil/lilToonCutoutOutline") ?? Shader.Find("Hidden/lilToonCutout"))
@@ -464,8 +490,6 @@ namespace VrcRadialMenuStudio
             }
             else if (!isFur && isAlreadyTransparent && !forceCutout)
             {
-                bool isRefractionOrGem = sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0
-                                      || sn.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0;
                 if (!isRefractionOrGem)
                 {
                     if (mat.HasProperty("_Cutoff") && mat.GetFloat("_Cutoff") < 0.001f)
@@ -480,6 +504,18 @@ namespace VrcRadialMenuStudio
             Color c = preset != null ? preset.edgeColor1 : Color.white;
             float emMul = preset != null ? Mathf.Clamp(preset.edgeEmission * 0.55f, 1.0f, 3.2f) : 1.6f;
 
+            if (mat.HasProperty("_IDMaskControlsDissolve")) mat.SetFloat("_IDMaskControlsDissolve", 0f);
+            if (mat.HasProperty("_DissolveMaskEnabled")) mat.SetFloat("_DissolveMaskEnabled", 0f);
+            if (mat.HasProperty("_DissolveMask")) mat.SetTexture("_DissolveMask", null);
+            if (mat.HasProperty("_DissolveNoiseMask") && mat.GetTexture("_DissolveNoiseMask") == null && !string.IsNullOrEmpty(liteMatFolder))
+            {
+                var noiseTex = GetOrCreateLiteNoiseTextureAsset(liteMatFolder);
+                if (noiseTex != null)
+                {
+                    mat.SetTexture("_DissolveNoiseMask", noiseTex);
+                    mat.SetTextureScale("_DissolveNoiseMask", new Vector2(3.5f, 3.5f));
+                }
+            }
             if (mat.HasProperty("_DissolveParams"))
                 mat.SetVector("_DissolveParams", new Vector4(3f, 1f, -1000f, bw));
             if (mat.HasProperty("_DissolvePos"))
@@ -871,6 +907,17 @@ namespace VrcRadialMenuStudio
             bool isPoi = !isLil && m.HasProperty("_DissolveAlpha");
             if (!isLil && !isPoi) return true;
 
+            if (isLil)
+            {
+                string sn = m.shader.name ?? string.Empty;
+                if (sn.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    sn.IndexOf("Fuwakie", StringComparison.OrdinalIgnoreCase) < 0)
+                    return true;
+                if (sn.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sn.IndexOf("FakeShadow", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+
             Transform spaceTf = ResolveShaderSpaceTransform(r, avatarRoot) ?? (r != null ? r.transform : null);
             if (spaceTf != null)
             {
@@ -1146,6 +1193,11 @@ namespace VrcRadialMenuStudio
                     float v = effVis ? 1f : 0f;
                     string goPath = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v)));
+                    foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+                    {
+                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v)));
+                    }
 
                     foreach (var r in go.GetComponentsInChildren<Renderer>(true))
                     {
@@ -1165,40 +1217,37 @@ namespace VrcRadialMenuStudio
                         }
                         var smats = r.sharedMaterials;
                         bool allFallback = smats.Length > 0 && smats.All(m => NeedsLiteBoundsTimedFallback(m, r, avatarRoot));
-                        if (!preserveMaterialSwapSlots)
+                        if (effVis && !preserveMaterialSwapSlots)
                         {
-                            if (effVis)
+                            for (int mi = 0; mi < smats.Length; mi++)
+                            {
+                                Material slotMat = smats[mi];
+                                if (slotMat == null) continue;
+                                bool needsRestore = TryGetLiteCutoutAnimTwin(slotMat) != null
+                                                 || ((!allFallback || isNativeFxControlled) && NeedsLiteBoundsTimedFallback(slotMat, r, avatarRoot));
+                                if (!needsRestore) continue;
+                                var mb = EditorCurveBinding.PPtrCurve(rPath, rType, $"m_Materials.Array.data[{mi}]");
+                                AnimationUtility.SetObjectReferenceCurve(clip, mb, new[]
+                                {
+                                    new ObjectReferenceKeyframe { time = 0f, value = slotMat },
+                                    new ObjectReferenceKeyframe { time = 0.02f, value = slotMat }
+                                });
+                            }
+                        }
+                        else if (!effVis && allFallback && isNativeFxControlled)
+                        {
+                            Material invMat = GetOrCreateLiteInvisibleClipMaterial(ResolveFolderForLiteInvisibleMaterial(r));
+                            if (invMat != null)
                             {
                                 for (int mi = 0; mi < smats.Length; mi++)
                                 {
-                                    Material slotMat = smats[mi];
-                                    if (slotMat == null) continue;
-                                    bool needsRestore = TryGetLiteCutoutAnimTwin(slotMat) != null
-                                                     || ((!allFallback || isNativeFxControlled) && NeedsLiteBoundsTimedFallback(slotMat, r, avatarRoot));
-                                    if (!needsRestore) continue;
+                                    if (smats[mi] == null) continue;
                                     var mb = EditorCurveBinding.PPtrCurve(rPath, rType, $"m_Materials.Array.data[{mi}]");
                                     AnimationUtility.SetObjectReferenceCurve(clip, mb, new[]
                                     {
-                                        new ObjectReferenceKeyframe { time = 0f, value = slotMat },
-                                        new ObjectReferenceKeyframe { time = 0.02f, value = slotMat }
+                                        new ObjectReferenceKeyframe { time = 0f, value = invMat },
+                                        new ObjectReferenceKeyframe { time = 0.02f, value = invMat }
                                     });
-                                }
-                            }
-                            else if (allFallback && isNativeFxControlled)
-                            {
-                                Material invMat = GetOrCreateLiteInvisibleClipMaterial(ResolveFolderForLiteInvisibleMaterial(r));
-                                if (invMat != null)
-                                {
-                                    for (int mi = 0; mi < smats.Length; mi++)
-                                    {
-                                        if (smats[mi] == null) continue;
-                                        var mb = EditorCurveBinding.PPtrCurve(rPath, rType, $"m_Materials.Array.data[{mi}]");
-                                        AnimationUtility.SetObjectReferenceCurve(clip, mb, new[]
-                                        {
-                                            new ObjectReferenceKeyframe { time = 0f, value = invMat },
-                                            new ObjectReferenceKeyframe { time = 0.02f, value = invMat }
-                                        });
-                                    }
                                 }
                             }
                         }
@@ -1333,6 +1382,11 @@ namespace VrcRadialMenuStudio
                 ? new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(dur, 1f))
                 : BuildSteppedFloatCurve((0f, 1f), (Mathf.Max(0.01f, dur - 0.02f), 1f), (dur, 0f));
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), activeCurve);
+            foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+            {
+                string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), activeCurve);
+            }
 
             float EvalCrossTime(float minY, float maxY)
             {
@@ -1531,7 +1585,6 @@ namespace VrcRadialMenuStudio
                 }
 
                 // Слот-уровневая обработка: _CutoutAnim (для Refraction/Gem) и переключение на LiteInvisibleClip для не-dissolve слотов смешанного рендерера
-                if (!preserveMaterialSwapSlots)
                 {
                     Material invisibleMat = null;
                     for (int mi = 0; mi < smats.Length; mi++)
