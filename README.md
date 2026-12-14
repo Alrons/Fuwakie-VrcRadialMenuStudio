@@ -2,10 +2,15 @@
 
 Visual **VRChat Expressions Menu** editor & wardrobe/blendshape/material-variant studio for **Unity 2022.3 LTS**, with built-in **Basic Dissolve Lite** (compatible with both **lilToon** and **Poiyomi**), **Texture Quality Optimizer**, **Modular Avatar / VRCFury** interop, and **Gesture Manager** live testing.
 
+[![Status: Beta](https://img.shields.io/badge/Status-Beta-orange.svg)](#status)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Unity 2022.3](https://img.shields.io/badge/Unity-2022.3%20LTS-black.svg)](https://unity.com/)
 [![VRChat SDK3](https://img.shields.io/badge/VRChat-Avatars%20SDK3-1f8acd.svg)](https://creators.vrchat.com/)
 [![Languages](https://img.shields.io/badge/UI-EN%20%7C%20RU%20%7C%20JP-brightgreen.svg)](#features)
+
+<a id="status"></a>
+> [!WARNING]
+> **Public Beta:** `Fuwakie VRC Radial Menu Studio` is currently in active Beta. Please back up your avatar prefab / scene before testing. Future beta updates are published as SemVer `-beta.N` prereleases (enable **Show Prereleases** in ALCOM / VCC to receive beta builds), and bug reports are very welcome in [**GitHub Issues**](../../issues)!
 
 > *Open-source core package (`VrcRadialMenuStudio`). Includes built-in **Basic Dissolve Lite** (free white-edge dissolve for up to 3 items or 1 Outfit folder per avatar) and full automatic integration if paid **Fuwakie lilToon** or **Fuwakie Poiyomi** extensions are present in the project.*
 
@@ -114,6 +119,8 @@ If you want custom dissolve styles, multi-color edge gradients, particle effects
 ---
 
 ## Русский / Краткое описание
+
+> **Статус: Бета-версия.** Проект сейчас находится в активной открытой бете — перед тестами рекомендуется сделать резервную копию префаба или сцены аватара. Новые тестовые сборки выходят как prerelease-версии вида `-beta.N` (чтобы получать их в ALCOM / VCC, включите отображение prerelease-версий), а о любых багах можно сообщать в [**GitHub Issues**](../../issues).
 
 **Fuwakie VRC Radial Menu Studio** — визуальный конструктор кругового меню VRChat для **Unity 2022.3 LTS**:
 - Визуальное колесо 8 слотов и дерево меню, поддержка **RU / EN / JP**, точный подсчёт памяти VRChat (`256 бит`).
