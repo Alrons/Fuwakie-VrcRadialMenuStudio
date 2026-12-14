@@ -1,0 +1,688 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+
+namespace VrcRadialMenuStudio
+{
+    public static partial class VrcRadialMenuBuilder
+    {
+
+        private static void EnsureFolderHasMenuAsset(RadialMenuNode folder, string menusFolder, string uniqueNameOverride = null, HashSet<string> usedMenuPaths = null, ScriptableObject avatarParamsAsset = null)
+        {
+            if (folder == null) return;
+            if (folder.folderMenuAsset != null)
+            {
+                if (avatarParamsAsset != null)
+                {
+                    string ap = AssetDatabase.GetAssetPath(folder.folderMenuAsset);
+                    if (!string.IsNullOrEmpty(ap) && ap.IndexOf("/Menus/", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        Path.GetFileName(ap).StartsWith("Menu_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var soExisting = new SerializedObject(folder.folderMenuAsset);
+                        var pRef = soExisting.FindProperty("Parameters");
+                        if (pRef != null && pRef.objectReferenceValue == null)
+                        {
+                            pRef.objectReferenceValue = avatarParamsAsset;
+                            soExisting.ApplyModifiedPropertiesWithoutUndo();
+                            EditorUtility.SetDirty(folder.folderMenuAsset);
+                        }
+                    }
+                }
+                return;
+            }
+            Type menuType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu") ?? FindType("VRCExpressionsMenu");
+            if (menuType == null) return;
+
+            string baseName = RadialRichTextUtility.SanitizeFileName(string.IsNullOrEmpty(uniqueNameOverride) ? folder.title : uniqueNameOverride);
+            if (baseName.Length > 64) baseName = baseName.Substring(baseName.Length - 64);
+
+            string path = $"{menusFolder}/Menu_{baseName}.asset";
+            int suffix = 2;
+            while (usedMenuPaths != null && usedMenuPaths.Contains(path))
+            {
+                path = $"{menusFolder}/Menu_{baseName}_{suffix++}.asset";
+            }
+
+            var existing = AssetDatabase.LoadAssetAtPath(path, menuType) as ScriptableObject;
+            if (existing == null)
+            {
+                existing = ScriptableObject.CreateInstance(menuType);
+                AssetDatabase.CreateAsset(existing, path);
+            }
+            if (avatarParamsAsset != null)
+            {
+                var soMenu = new SerializedObject(existing);
+                var pRef = soMenu.FindProperty("Parameters");
+                if (pRef != null && pRef.objectReferenceValue == null)
+                {
+                    pRef.objectReferenceValue = avatarParamsAsset;
+                    soMenu.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(existing);
+                }
+            }
+            folder.folderMenuAsset = existing;
+            if (usedMenuPaths != null) usedMenuPaths.Add(path);
+        }
+
+        private static void AppendSubMenuControlToVrcMenuAsset(ScriptableObject parentMenuAsset, string title, Texture2D icon, ScriptableObject subMenuAsset)
+        {
+            if (parentMenuAsset == null || subMenuAsset == null) return;
+            Undo.RecordObject(parentMenuAsset, "Link Radial SubMenu");
+            var so = new SerializedObject(parentMenuAsset);
+            var ctrls = so.FindProperty("controls");
+            if (ctrls == null || !ctrls.isArray) return;
+
+            int targetIdx = -1;
+            for (int i = 0; i < ctrls.arraySize; i++)
+            {
+                var el = ctrls.GetArrayElementAtIndex(i);
+                if (el.FindPropertyRelative("subMenu")?.objectReferenceValue == subMenuAsset)
+                {
+                    targetIdx = i;
+                    break;
+                }
+            }
+
+            if (targetIdx < 0)
+            {
+                if (ctrls.arraySize >= 8)
+                {
+                    RadialLoc.LogWarning(
+                        $"Cannot add SubMenu folder '{title}' to '{parentMenuAsset.name}': menu already has {ctrls.arraySize}/8 controls.",
+                        $"Не удалось добавить подменю «{title}» в «{parentMenuAsset.name}»: в меню уже {ctrls.arraySize}/8 пунктов.",
+                        $"サブメニュー「{title}」を「{parentMenuAsset.name}」に追加できません（8項目上限）。");
+                    return;
+                }
+                targetIdx = ctrls.arraySize;
+                ctrls.InsertArrayElementAtIndex(targetIdx);
+            }
+
+            var elem = ctrls.GetArrayElementAtIndex(targetIdx);
+            elem.FindPropertyRelative("name").stringValue = title;
+            elem.FindPropertyRelative("type").intValue = 103; // SubMenu
+            elem.FindPropertyRelative("value").floatValue = 1f;
+            var pObj = elem.FindPropertyRelative("parameter");
+            if (pObj != null && pObj.FindPropertyRelative("name") != null)
+                pObj.FindPropertyRelative("name").stringValue = string.Empty;
+            var subParams = elem.FindPropertyRelative("subParameters");
+            if (subParams != null && subParams.isArray)
+                subParams.ClearArray();
+            var labelsP = elem.FindPropertyRelative("labels");
+            if (labelsP != null && labelsP.isArray)
+                labelsP.ClearArray();
+            var iconP = elem.FindPropertyRelative("icon");
+            if (iconP != null) iconP.objectReferenceValue = icon;
+            var subMenuP = elem.FindPropertyRelative("subMenu");
+            if (subMenuP != null) subMenuP.objectReferenceValue = subMenuAsset;
+            so.ApplyModifiedProperties();
+            EditorUtility.SetDirty(parentMenuAsset);
+        }
+
+        private static void AppendControlToVrcMenuAsset(
+            ScriptableObject menuAsset, string title, int ctrlType, string paramName, string subParamName, float val, Texture2D icon, ScriptableObject subMenu)
+        {
+            if (menuAsset == null) return;
+            Undo.RecordObject(menuAsset, "Add Radial Menu Control");
+            var so = new SerializedObject(menuAsset);
+            var ctrls = so.FindProperty("controls");
+            if (ctrls == null || !ctrls.isArray) return;
+
+            // Если контрол с таким же параметром уже есть — обновляем, а не дублируем!
+            int targetIdx = -1;
+            for (int i = 0; i < ctrls.arraySize; i++)
+            {
+                var el = ctrls.GetArrayElementAtIndex(i);
+                string ep = el.FindPropertyRelative("parameter")?.FindPropertyRelative("name")?.stringValue ?? string.Empty;
+                var sp = el.FindPropertyRelative("subParameters");
+                string esp = (sp != null && sp.isArray && sp.arraySize > 0) ? (sp.GetArrayElementAtIndex(0).FindPropertyRelative("name")?.stringValue ?? string.Empty) : string.Empty;
+                float ev = el.FindPropertyRelative("value")?.floatValue ?? 1f;
+                string keyParam = !string.IsNullOrEmpty(paramName) ? paramName : subParamName;
+                bool matchDirect = !string.IsNullOrEmpty(paramName) && ep == paramName && Mathf.Approximately(ev, val);
+                bool matchSub = !string.IsNullOrEmpty(subParamName) && esp == subParamName;
+                bool matchModeSwitch = !string.IsNullOrEmpty(keyParam) &&
+                    ((!string.IsNullOrEmpty(esp) && esp == keyParam) ||
+                     (!string.IsNullOrEmpty(ep) && ep == keyParam && Mathf.Approximately(ev, val)));
+                if (matchDirect || matchSub || matchModeSwitch)
+                {
+                    targetIdx = i;
+                    break;
+                }
+            }
+
+            if (targetIdx < 0)
+            {
+                if (ctrls.arraySize >= 8)
+                {
+                    RadialLoc.LogWarning(
+                        $"Cannot add control '{title}' to '{menuAsset.name}': menu already has {ctrls.arraySize}/8 controls.",
+                        $"Не удалось добавить пункт «{title}» в «{menuAsset.name}»: в меню уже {ctrls.arraySize}/8 пунктов.",
+                        $"項目「{title}」を「{menuAsset.name}」に追加できません（8項目上限）。");
+                    return; // Лимит VRChat 8 пунктов на страницу
+                }
+                targetIdx = ctrls.arraySize;
+                ctrls.InsertArrayElementAtIndex(targetIdx);
+            }
+
+            var elem = ctrls.GetArrayElementAtIndex(targetIdx);
+            elem.FindPropertyRelative("name").stringValue = title;
+            elem.FindPropertyRelative("type").intValue = ctrlType;
+            elem.FindPropertyRelative("value").floatValue = val;
+            var iconP = elem.FindPropertyRelative("icon");
+            if (iconP != null) iconP.objectReferenceValue = icon;
+            var pObj = elem.FindPropertyRelative("parameter");
+            if (pObj != null && pObj.FindPropertyRelative("name") != null)
+                pObj.FindPropertyRelative("name").stringValue = paramName ?? string.Empty;
+            var subMenuP = elem.FindPropertyRelative("subMenu");
+            if (subMenuP != null) subMenuP.objectReferenceValue = subMenu;
+            var labelsP = elem.FindPropertyRelative("labels");
+            if (labelsP != null && labelsP.isArray)
+                labelsP.ClearArray();
+            var subParams = elem.FindPropertyRelative("subParameters");
+            if (subParams != null && subParams.isArray)
+            {
+                subParams.ClearArray();
+                if (!string.IsNullOrEmpty(subParamName))
+                {
+                    subParams.InsertArrayElementAtIndex(0);
+                    subParams.GetArrayElementAtIndex(0).FindPropertyRelative("name").stringValue = subParamName;
+                }
+            }
+
+            so.ApplyModifiedProperties();
+            EditorUtility.SetDirty(menuAsset);
+        }
+
+        private static ScriptableObject BuildVrcParamsAsset(string path, List<(string name, string type, float defVal)> paramDefs)
+        {
+            Type paramsType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters") ?? FindType("VRCExpressionParameters");
+            if (paramsType == null) return null;
+
+            var asset = AssetDatabase.LoadAssetAtPath(path, paramsType) as ScriptableObject;
+            if (asset == null)
+            {
+                asset = ScriptableObject.CreateInstance(paramsType);
+                AssetDatabase.CreateAsset(asset, path);
+            }
+
+            var so = new SerializedObject(asset);
+            var list = so.FindProperty("parameters");
+            if (list != null && list.isArray)
+            {
+                list.ClearArray();
+                for (int i = 0; i < paramDefs.Count; i++)
+                {
+                    list.InsertArrayElementAtIndex(i);
+                    var el = list.GetArrayElementAtIndex(i);
+                    el.FindPropertyRelative("name").stringValue = paramDefs[i].name;
+                    var vt = el.FindPropertyRelative("valueType");
+                    if (vt != null)
+                    {
+                        int idx = paramDefs[i].type == "Int" ? 0 : (paramDefs[i].type == "Float" ? 1 : 2);
+                        if (vt.propertyType == SerializedPropertyType.Enum && vt.enumNames != null)
+                        {
+                            int found = Array.IndexOf(vt.enumNames, paramDefs[i].type);
+                            if (found >= 0) idx = found;
+                        }
+                        vt.intValue = idx;
+                    }
+                    el.FindPropertyRelative("saved").boolValue = true;
+                    el.FindPropertyRelative("defaultValue").floatValue = paramDefs[i].defVal;
+                    var synced = el.FindPropertyRelative("networkSynced");
+                    if (synced != null) synced.boolValue = true;
+                }
+            }
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(asset);
+            return asset;
+        }
+
+        private static bool IsStudioOwnedExpressionParam(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.StartsWith("RadialItem_", StringComparison.Ordinal)
+                || name.StartsWith("RadialOutfit_", StringComparison.Ordinal)
+                || name.StartsWith("RadialPool_", StringComparison.Ordinal)
+                || name.StartsWith("RadialBS_", StringComparison.Ordinal)
+                || name.StartsWith("RadialMatSwap_", StringComparison.Ordinal);
+        }
+
+        private static bool SyncIsolatedAvatarExpressionParameters(
+            GameObject avatarRoot,
+            string avFolder,
+            List<(string name, string type, float defVal)> paramDefs)
+        {
+            if (avatarRoot == null || string.IsNullOrEmpty(avFolder)) return false;
+            Type paramsType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters") ?? FindType("VRCExpressionParameters");
+            if (paramsType == null) return false;
+
+            Component desc = null;
+            foreach (var c in avatarRoot.GetComponents<Component>())
+            {
+                if (c != null && c.GetType().Name == "VRCAvatarDescriptor") { desc = c; break; }
+            }
+            if (desc == null) return false;
+
+            var soDesc = new SerializedObject(desc);
+            var expProp = soDesc.FindProperty("expressionParameters");
+            if (expProp == null) return false;
+
+            var curParamsAsset = expProp.objectReferenceValue as ScriptableObject;
+            string isoPath = $"{avFolder}/VrcRadialStudio_AvatarParams.asset";
+            var isoAsset = AssetDatabase.LoadAssetAtPath(isoPath, paramsType) as ScriptableObject;
+
+            if (curParamsAsset != null && curParamsAsset != isoAsset)
+            {
+                if (isoAsset == null)
+                {
+                    isoAsset = UnityEngine.Object.Instantiate(curParamsAsset);
+                    AssetDatabase.CreateAsset(isoAsset, isoPath);
+                }
+                else
+                {
+                    EditorUtility.CopySerialized(curParamsAsset, isoAsset);
+                }
+            }
+            else if (isoAsset == null)
+            {
+                isoAsset = ScriptableObject.CreateInstance(paramsType);
+                AssetDatabase.CreateAsset(isoAsset, isoPath);
+            }
+
+            var studioNames = new HashSet<string>(
+                (paramDefs ?? new List<(string name, string type, float defVal)>()).Select(d => d.name),
+                StringComparer.Ordinal);
+
+            var nativeEntries = new List<(string name, int vtInt, float defVal, bool saved, bool synced)>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+
+            var soIso = new SerializedObject(isoAsset);
+            var list = soIso.FindProperty("parameters");
+            if (list != null && list.isArray)
+            {
+                for (int i = 0; i < list.arraySize; i++)
+                {
+                    var el = list.GetArrayElementAtIndex(i);
+                    string pName = el.FindPropertyRelative("name")?.stringValue;
+                    if (string.IsNullOrEmpty(pName)) continue;
+                    if (IsStudioOwnedExpressionParam(pName) || studioNames.Contains(pName)) continue;
+                    if (!seen.Add(pName)) continue;
+
+                    int vtInt = el.FindPropertyRelative("valueType")?.intValue ?? 2;
+                    float dv = el.FindPropertyRelative("defaultValue")?.floatValue ?? 0f;
+                    bool sv = el.FindPropertyRelative("saved")?.boolValue ?? true;
+                    bool ns = el.FindPropertyRelative("networkSynced")?.boolValue ?? true;
+                    nativeEntries.Add((pName, vtInt, dv, sv, ns));
+                }
+
+                list.ClearArray();
+                int writeIdx = 0;
+                foreach (var ne in nativeEntries)
+                {
+                    list.InsertArrayElementAtIndex(writeIdx);
+                    var el = list.GetArrayElementAtIndex(writeIdx++);
+                    el.FindPropertyRelative("name").stringValue = ne.name;
+                    var vt = el.FindPropertyRelative("valueType");
+                    if (vt != null) vt.intValue = ne.vtInt;
+                    el.FindPropertyRelative("defaultValue").floatValue = ne.defVal;
+                    el.FindPropertyRelative("saved").boolValue = ne.saved;
+                    var synced = el.FindPropertyRelative("networkSynced");
+                    if (synced != null) synced.boolValue = ne.synced;
+                }
+
+                if (paramDefs != null)
+                {
+                    foreach (var pd in paramDefs)
+                    {
+                        if (string.IsNullOrEmpty(pd.name) || !seen.Add(pd.name)) continue;
+                        list.InsertArrayElementAtIndex(writeIdx);
+                        var el = list.GetArrayElementAtIndex(writeIdx++);
+                        el.FindPropertyRelative("name").stringValue = pd.name;
+                        var vt = el.FindPropertyRelative("valueType");
+                        if (vt != null)
+                        {
+                            int idx = pd.type == "Int" ? 0 : (pd.type == "Float" ? 1 : 2);
+                            if (vt.propertyType == SerializedPropertyType.Enum && vt.enumNames != null)
+                            {
+                                int found = Array.IndexOf(vt.enumNames, pd.type);
+                                if (found >= 0) idx = found;
+                            }
+                            vt.intValue = idx;
+                        }
+                        el.FindPropertyRelative("saved").boolValue = true;
+                        el.FindPropertyRelative("defaultValue").floatValue = pd.defVal;
+                        var synced = el.FindPropertyRelative("networkSynced");
+                        if (synced != null) synced.boolValue = true;
+                    }
+                }
+            }
+
+            soIso.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(isoAsset);
+
+            if (expProp.objectReferenceValue != isoAsset)
+            {
+                Undo.RecordObject(desc, "Assign Isolated Avatar Expression Parameters");
+                expProp.objectReferenceValue = isoAsset;
+                soDesc.ApplyModifiedProperties();
+                PrefabUtility.RecordPrefabInstancePropertyModifications(desc);
+                EditorUtility.SetDirty(desc);
+                if (avatarRoot.scene.IsValid())
+                    UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(avatarRoot.scene);
+            }
+
+            return true;
+        }
+
+        private static void InstallOnAvatar(GameObject avatarRoot, AnimatorController fxCtrl, ScriptableObject paramsAsset, List<(string name, string type, float defVal)> paramDefs, bool skipMaParamsIfSyncedToDescriptor = false)
+        {
+            // Удаляем старый VrcRadialStudio_Installer перед переустановкой
+            var old = avatarRoot.transform.Find("VrcRadialStudio_Installer");
+            if (old != null) UnityEngine.Object.DestroyImmediate(old.gameObject);
+
+            Type maMerge = FindType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator") ?? FindType("ModularAvatarMergeAnimator");
+            Type maParams = FindType("nadena.dev.modular_avatar.core.ModularAvatarParameters") ?? FindType("ModularAvatarParameters");
+
+            if (maMerge != null)
+            {
+                var go = new GameObject("VrcRadialStudio_Installer");
+                Undo.RegisterCreatedObjectUndo(go, "Install VrcRadialMenuStudio");
+                go.transform.SetParent(avatarRoot.transform, false);
+
+                var merge = go.AddComponent(maMerge);
+                var soM = new SerializedObject(merge);
+                if (soM.FindProperty("animator") != null) soM.FindProperty("animator").objectReferenceValue = fxCtrl;
+                if (soM.FindProperty("layerType") != null) soM.FindProperty("layerType").intValue = 5; // FX
+                if (soM.FindProperty("pathMode") != null) soM.FindProperty("pathMode").intValue = 1; // Relative
+                if (soM.FindProperty("matchAvatarWriteDefaults") != null) soM.FindProperty("matchAvatarWriteDefaults").boolValue = true;
+                soM.ApplyModifiedPropertiesWithoutUndo();
+
+                if (!skipMaParamsIfSyncedToDescriptor && maParams != null && paramDefs.Count > 0)
+                {
+                    var prm = go.AddComponent(maParams);
+                    var soP = new SerializedObject(prm);
+                    var lp = soP.FindProperty("parameters");
+                    if (lp != null && lp.isArray)
+                    {
+                        lp.ClearArray();
+                        for (int i = 0; i < paramDefs.Count; i++)
+                        {
+                            lp.InsertArrayElementAtIndex(i);
+                            var el = lp.GetArrayElementAtIndex(i);
+                            if (el.FindPropertyRelative("nameOrPrefix") != null) el.FindPropertyRelative("nameOrPrefix").stringValue = paramDefs[i].name;
+                            if (el.FindPropertyRelative("saved") != null) el.FindPropertyRelative("saved").boolValue = true;
+                            if (el.FindPropertyRelative("defaultValue") != null) el.FindPropertyRelative("defaultValue").floatValue = paramDefs[i].defVal;
+                            var sp = el.FindPropertyRelative("syncType");
+                            if (sp != null && sp.propertyType == SerializedPropertyType.Enum && sp.enumNames != null)
+                            {
+                                int fi = Array.IndexOf(sp.enumNames, paramDefs[i].type);
+                                if (fi >= 0) sp.intValue = fi;
+                            }
+                        }
+                    }
+                    soP.ApplyModifiedPropertiesWithoutUndo();
+                }
+                return;
+            }
+
+            // Fallback: VRCFury FullController (корректная запись GuidOrObject + content.prms + globalParams!)
+            Type vfType = FindType("VF.Model.VRCFury") ?? FindType("VRCFury");
+            Type fcType = FindType("VF.Model.Feature.FullController") ?? FindType("FullController");
+            if (vfType != null && fcType != null)
+            {
+                var go = new GameObject("VrcRadialStudio_Installer");
+                Undo.RegisterCreatedObjectUndo(go, "Install VrcRadialMenuStudio (VRCFury)");
+                go.transform.SetParent(avatarRoot.transform, false);
+                var comp = go.AddComponent(vfType);
+                try
+                {
+                    var cf = vfType.GetField("content");
+                    if (cf != null) cf.SetValue(comp, Activator.CreateInstance(fcType));
+                }
+                catch { }
+
+                var so = new SerializedObject(comp);
+                var rootFlag = so.FindProperty("content.rootBindingsApplyToAvatar");
+                if (rootFlag != null && rootFlag.propertyType == SerializedPropertyType.Boolean)
+                    rootFlag.boolValue = true;
+
+                var allowMissingProp = so.FindProperty("content.allowMissingAssets");
+                if (allowMissingProp != null && allowMissingProp.propertyType == SerializedPropertyType.Boolean)
+                    allowMissingProp.boolValue = true;
+
+                var allGlobalProp = so.FindProperty("content.allNonsyncedAreGlobal");
+                if (allGlobalProp != null && allGlobalProp.propertyType == SerializedPropertyType.Boolean)
+                    allGlobalProp.boolValue = true;
+
+                var globalArr = so.FindProperty("content.globalParams");
+                if (globalArr != null && globalArr.isArray && paramDefs != null)
+                {
+                    globalArr.ClearArray();
+                    for (int i = 0; i < paramDefs.Count; i++)
+                    {
+                        globalArr.InsertArrayElementAtIndex(i);
+                        var gElem = globalArr.GetArrayElementAtIndex(i);
+                        if (gElem.propertyType == SerializedPropertyType.String)
+                            gElem.stringValue = paramDefs[i].name;
+                        else
+                        {
+                            var sub = gElem.FindPropertyRelative("param") ?? gElem.FindPropertyRelative("name") ?? gElem.FindPropertyRelative("parameter");
+                            if (sub != null && sub.propertyType == SerializedPropertyType.String)
+                                sub.stringValue = paramDefs[i].name;
+                        }
+                    }
+                }
+
+                var menusProp = so.FindProperty("content.menus");
+                if (menusProp != null && menusProp.isArray)
+                    menusProp.ClearArray();
+
+                var ctrlsProp = so.FindProperty("content.controllers");
+                if (ctrlsProp != null && ctrlsProp.isArray)
+                {
+                    ctrlsProp.ClearArray();
+                    if (fxCtrl != null)
+                    {
+                        ctrlsProp.InsertArrayElementAtIndex(0);
+                        var cEl = ctrlsProp.GetArrayElementAtIndex(0);
+                        bool ok = TrySetSerializedObjectOrWrapperRef(cEl.FindPropertyRelative("controller") ?? cEl, fxCtrl);
+                        if (!ok) ctrlsProp.ClearArray();
+                        else
+                        {
+                            var typeP = cEl.FindPropertyRelative("type");
+                            if (typeP != null && typeP.propertyType == SerializedPropertyType.Enum)
+                                typeP.intValue = 5; // FX
+                        }
+                    }
+                }
+                else if (fxCtrl != null)
+                {
+                    TrySetSerializedObjectOrWrapperRef(so.FindProperty("content.controller"), fxCtrl);
+                }
+
+                var prmsProp = so.FindProperty("content.prms") ?? so.FindProperty("content.params");
+                if (prmsProp != null && prmsProp.isArray)
+                {
+                    prmsProp.ClearArray();
+                    if (paramsAsset != null)
+                    {
+                        prmsProp.InsertArrayElementAtIndex(0);
+                        var pEl = prmsProp.GetArrayElementAtIndex(0);
+                        bool ok = TrySetSerializedObjectOrWrapperRef(
+                            pEl.FindPropertyRelative("parameters") ?? pEl.FindPropertyRelative("prms") ?? pEl.FindPropertyRelative("param") ?? pEl,
+                            paramsAsset);
+                        if (!ok) prmsProp.ClearArray();
+                    }
+                }
+                else if (paramsAsset != null)
+                {
+                    TrySetSerializedObjectOrWrapperRef(so.FindProperty("content.prms"), paramsAsset);
+                }
+
+                so.ApplyModifiedPropertiesWithoutUndo();
+                EditorUtility.SetDirty(comp);
+            }
+        }
+
+        internal static void RepairOrCleanVrcFuryInstaller(GameObject installerGo)
+        {
+            if (installerGo == null || installerGo.transform.parent == null) return;
+            Component vfComp = null;
+            foreach (var c in installerGo.GetComponents<Component>())
+            {
+                if (c != null && c.GetType().Name == "VRCFury") { vfComp = c; break; }
+            }
+            if (vfComp == null) return;
+
+            var so = new SerializedObject(vfComp);
+            bool hasUnset = HasAnyUnsetAssetEntry(so.FindProperty("content.controllers"))
+                         || HasAnyUnsetAssetEntry(so.FindProperty("content.menus"))
+                         || HasAnyUnsetAssetEntry(so.FindProperty("content.prms"))
+                         || HasAnyUnsetAssetEntry(so.FindProperty("content.params"));
+            if (!hasUnset) return;
+
+            GameObject avatarRoot = installerGo.transform.parent.gameObject;
+            string safeAv = RadialRichTextUtility.SanitizeFileName(avatarRoot.name);
+            string baseDir = "Assets/VrcRadialMenuStudio";
+            var fxCtrl = AssetDatabase.LoadAssetAtPath<AnimatorController>($"{baseDir}/{safeAv}/VrcRadialStudio_FX.controller");
+            if (fxCtrl == null)
+            {
+                foreach (var g in AssetDatabase.FindAssets("VrcRadialStudio_FX t:AnimatorController"))
+                {
+                    string p = AssetDatabase.GUIDToAssetPath(g);
+                    if (p.IndexOf(safeAv, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        fxCtrl = AssetDatabase.LoadAssetAtPath<AnimatorController>(p);
+                        break;
+                    }
+                }
+            }
+            string fxDir = fxCtrl != null ? Path.GetDirectoryName(AssetDatabase.GetAssetPath(fxCtrl))?.Replace('\\', '/') : $"{baseDir}/{safeAv}";
+            Type paramsType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters") ?? FindType("VRCExpressionParameters");
+            ScriptableObject paramsAsset = paramsType != null
+                ? AssetDatabase.LoadAssetAtPath($"{fxDir}/VrcRadialStudio_Params.asset", paramsType) as ScriptableObject
+                : null;
+
+            if (fxCtrl == null)
+            {
+                UnityEngine.Object.DestroyImmediate(installerGo);
+                return;
+            }
+
+            var paramDefs = new List<(string name, string type, float defVal)>();
+            foreach (var p in fxCtrl.parameters)
+                paramDefs.Add((p.name, p.type.ToString(), p.type == AnimatorControllerParameterType.Bool ? (p.defaultBool ? 1f : 0f) : (p.type == AnimatorControllerParameterType.Int ? p.defaultInt : p.defaultFloat)));
+
+            InstallOnAvatar(avatarRoot, fxCtrl, paramsAsset, paramDefs);
+        }
+
+        private static bool HasAnyUnsetAssetEntry(SerializedProperty arrProp)
+        {
+            if (arrProp == null || !arrProp.isArray) return false;
+            for (int i = 0; i < arrProp.arraySize; i++)
+            {
+                var el = arrProp.GetArrayElementAtIndex(i);
+                if (!PropertySubtreeHasValidAssetRef(el)) return true;
+            }
+            return false;
+        }
+
+        private static bool PropertySubtreeHasValidAssetRef(SerializedProperty root)
+        {
+            if (root == null) return false;
+            if (root.propertyType == SerializedPropertyType.ObjectReference)
+                return root.objectReferenceValue != null;
+
+            var it = root.Copy();
+            var end = root.GetEndProperty();
+            bool enter = true;
+            while (it.Next(enter) && !SerializedProperty.EqualContents(it, end))
+            {
+                enter = true;
+                if (it.propertyType == SerializedPropertyType.ObjectReference && it.objectReferenceValue != null)
+                    return true;
+                if (it.propertyType == SerializedPropertyType.String && (it.name == "guid" || it.name == "id") && !string.IsNullOrEmpty(it.stringValue))
+                {
+                    string g = it.stringValue.Contains("|") ? it.stringValue.Split('|')[0] : it.stringValue;
+                    if (!string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath(g))) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool TrySetSerializedObjectOrWrapperRef(SerializedProperty prop, UnityEngine.Object target, int depth = 0)
+        {
+            if (prop == null || target == null || depth > 4) return false;
+
+            if (prop.propertyType == SerializedPropertyType.ObjectReference)
+            {
+                prop.objectReferenceValue = target;
+                return prop.objectReferenceValue != null;
+            }
+
+            if (prop.propertyType == SerializedPropertyType.Generic)
+            {
+                string assetPath = AssetDatabase.GetAssetPath(target);
+                string guid = !string.IsNullOrEmpty(assetPath) ? AssetDatabase.AssetPathToGUID(assetPath) : string.Empty;
+
+                var verProp = prop.FindPropertyRelative("version");
+                if (verProp != null && verProp.propertyType == SerializedPropertyType.Integer)
+                    verProp.intValue = 1;
+
+                var idProp = prop.FindPropertyRelative("id");
+                if (idProp != null && idProp.propertyType == SerializedPropertyType.String && !string.IsNullOrEmpty(guid))
+                    idProp.stringValue = $"{guid}|{assetPath}";
+
+                var guidProp = prop.FindPropertyRelative("guid");
+                if (guidProp != null && guidProp.propertyType == SerializedPropertyType.String && !string.IsNullOrEmpty(guid))
+                    guidProp.stringValue = guid;
+
+                string[] candidateChildNames = { "objRef", "objectRef", "asset", "controller", "menu", "parameters", "prms", "param" };
+                foreach (var childName in candidateChildNames)
+                {
+                    var child = prop.FindPropertyRelative(childName);
+                    if (child == null) continue;
+                    if (child.propertyType == SerializedPropertyType.ObjectReference)
+                    {
+                        child.objectReferenceValue = target;
+                        if (child.objectReferenceValue != null) return true;
+                    }
+                    else if (child.propertyType == SerializedPropertyType.Generic)
+                    {
+                        if (TrySetSerializedObjectOrWrapperRef(child, target, depth + 1)) return true;
+                    }
+                }
+
+                // Fallback: рекурсивно ищем любое дочернее ObjectReference или GuidOrObject поле внутри элемента
+                var it = prop.Copy();
+                var end = prop.GetEndProperty();
+                int childDepth = prop.depth + 1;
+                bool enter = true;
+                while (it.Next(enter) && !SerializedProperty.EqualContents(it, end))
+                {
+                    enter = false;
+                    if (it.depth != childDepth) continue;
+                    if (it.propertyType == SerializedPropertyType.ObjectReference)
+                    {
+                        it.objectReferenceValue = target;
+                        if (it.objectReferenceValue != null) return true;
+                    }
+                    else if (it.propertyType == SerializedPropertyType.Generic && !it.isArray)
+                    {
+                        if (TrySetSerializedObjectOrWrapperRef(it, target, depth + 1)) return true;
+                    }
+                }
+
+                if ((idProp != null && !string.IsNullOrEmpty(idProp.stringValue)) || (guidProp != null && !string.IsNullOrEmpty(guidProp.stringValue)))
+                    return true;
+            }
+            return false;
+        }
+
+    }
+}
+#endif
