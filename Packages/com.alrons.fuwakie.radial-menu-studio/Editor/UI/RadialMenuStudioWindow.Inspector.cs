@@ -1512,7 +1512,7 @@ namespace VrcRadialMenuStudio
             avatarParams.Clear();
             nativeSyncedBits = 0;
 
-            rootMenu = new RadialMenuNode { title = "Expressions", slotKind = RadialSlotKind.SubMenu };
+            rootMenu = new RadialMenuNode { title = "Expressions", slotKind = RadialSlotKind.SubMenu, isSaved = true };
             rootMenu.EnsureChildren();
             navStack.Clear();
             navStack.Add(rootMenu);
@@ -2152,6 +2152,7 @@ namespace VrcRadialMenuStudio
             if (avatarRoot == null || EditorApplication.isPlaying) return;
             RestoreBlendShapePreviews();
             RebuildUnifiedMenu(preserveUnsavedNewNodes: false);
+            MarkSubtreeSavedRecursive(rootMenu);
             RepaintAllStudioViews();
             ShowNotification(new GUIContent(L(
                 $"Cancelled {count} unsaved change(s)",

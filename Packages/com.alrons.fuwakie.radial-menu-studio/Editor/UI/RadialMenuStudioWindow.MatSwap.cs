@@ -16,6 +16,7 @@ namespace VrcRadialMenuStudio
         private int texOptSelectedPresetIdx = 1; // 0:512, 1:1024, 2:2048, 3:4096
         private bool texOptUseCrunch = true;
         private bool showTexOptExceptionsFoldout = false;
+        private bool texOptExceptionsDirty = false;
         private GameObject cachedTexOptAvatar = null;
         private List<RadialTextureQualityException> texOptExceptions = new List<RadialTextureQualityException>();
         private RadialMenuNode cachedTexOptNode = null;
@@ -321,6 +322,7 @@ namespace VrcRadialMenuStudio
                     L("Cancel", "Отмена", "キャンセル")))
                 {
                     int changed = ApplyTextureQualitySettingsWithExceptions(allPaths, targetRes, texOptUseCrunch, excMap);
+                    texOptExceptionsDirty = false;
                     cachedTexOptSignature = -1;
                     ShowNotification(new GUIContent(excHit > 0
                         ? L($"Avatar updated: {changed}/{allPaths.Count} ({excHit} exc.)", $"Обновлено: {changed}/{allPaths.Count} (искл.: {excHit})", $"更新完了: {changed}/{allPaths.Count} (例外: {excHit})")
@@ -471,6 +473,7 @@ namespace VrcRadialMenuStudio
             if (cachedTexOptAvatar != avatarRoot)
             {
                 cachedTexOptAvatar = avatarRoot;
+                texOptExceptionsDirty = false;
                 texOptExceptions = avatarRoot != null
                     ? VrcRadialMenuBuilder.LoadTextureQualityExceptions(avatarRoot, outputBaseFolder)
                     : new List<RadialTextureQualityException>();
@@ -498,8 +501,13 @@ namespace VrcRadialMenuStudio
             if (texOptExceptions.Count > 0)
             {
                 GUI.enabled = !EditorApplication.isPlaying;
-                GUI.backgroundColor = new Color(0.56f, 0.86f, 0.72f);
-                if (GUILayout.Button(L("Apply Now", "Применить", "今すぐ適用"), EditorStyles.miniButton, GUILayout.Width(82)))
+                GUI.backgroundColor = texOptExceptionsDirty
+                    ? new Color(0.36f, 0.88f, 0.56f)
+                    : new Color(0.56f, 0.80f, 0.72f);
+                string applyExcLbl = texOptExceptionsDirty
+                    ? L("Apply *", "Применить *", "適用 *")
+                    : L("Apply", "Применить", "適用");
+                if (GUILayout.Button(applyExcLbl, EditorStyles.miniButton, GUILayout.Width(86)))
                     ApplyAllExceptionsImmediately();
                 GUI.backgroundColor = Color.white;
                 GUI.enabled = true;
@@ -518,9 +526,9 @@ namespace VrcRadialMenuStudio
             EditorGUI.DrawRect(new Rect(excDropRect.xMax - 1f, excDropRect.y, 1f, excDropRect.height), borderCol);
             GUI.Label(
                 new Rect(excDropRect.x + 6f, excDropRect.y + 2f, excDropRect.width - 12f, excDropRect.height - 4f),
-                L("⬇ Drag & Drop an avatar object (face/hair), Material, or Texture here to keep custom quality",
-                  "⬇ Перетащи объект аватара (лицо/волосы), материал или текстуру для своего качества",
-                  "⬇ アバターのオブジェクト・マテリアル・テクスチャをD&Dで個別画質を設定"),
+                L("⬇ Drag & Drop an avatar object (face/hair), Material, or Texture here — then click Apply",
+                  "⬇ Перетащи объект аватара (лицо/волосы), материал или текстуру — затем нажми «Применить»",
+                  "⬇ オブジェクト・マテリアル・テクスチャをD&Dして「適用」を押してください"),
                 new GUIStyle(EditorStyles.centeredGreyMiniLabel) { wordWrap = true, normal = { textColor = new Color(0.84f, 0.90f, 0.95f) } });
 
             if (!EditorApplication.isPlaying && (ee.type == EventType.DragUpdated || ee.type == EventType.DragPerform) && excDropRect.Contains(ee.mousePosition))
@@ -532,17 +540,16 @@ namespace VrcRadialMenuStudio
                     if (ee.type == EventType.DragPerform)
                     {
                         DragAndDrop.AcceptDrag();
-                        var newlyAdded = new List<RadialTextureQualityException>();
+                        bool anyAdded = false;
                         foreach (var obj in dropped)
                         {
-                            if (TryAddTextureQualityException(obj, out var created))
-                                newlyAdded.Add(created);
+                            if (TryAddTextureQualityException(obj, out _))
+                                anyAdded = true;
                         }
-                        if (newlyAdded.Count > 0)
+                        if (anyAdded)
                         {
                             VrcRadialMenuBuilder.SaveTextureQualityExceptions(avatarRoot, outputBaseFolder, texOptExceptions);
-                            foreach (var addedEx in newlyAdded)
-                                ApplySingleExceptionImmediately(addedEx);
+                            texOptExceptionsDirty = true;
                         }
                     }
                     ee.Use();
@@ -550,7 +557,6 @@ namespace VrcRadialMenuStudio
             }
 
             int remIdx = -1;
-            RadialTextureQualityException editedEx = null;
             bool modified = false;
             for (int i = 0; i < texOptExceptions.Count; i++)
             {
@@ -572,24 +578,26 @@ namespace VrcRadialMenuStudio
                 if (nextResIdx != curResIdx && nextResIdx >= 0 && nextResIdx < excSizes.Length)
                 {
                     ex.maxSize = excSizes[nextResIdx];
-                    editedEx = ex;
                     modified = true;
                 }
 
                 GUI.backgroundColor = ex.useCrunch ? new Color(0.45f, 0.78f, 0.96f) : new Color(0.68f, 0.70f, 0.72f);
                 bool nextCrunch = GUILayout.Toggle(
                     ex.useCrunch,
-                    new GUIContent(ex.useCrunch ? "Crunch" : L("Full", "Без Cr.", "原質"),
+                    new GUIContent(ex.useCrunch ? L("Crunch", "Сжатие", "圧縮") : L("Sharp", "Чётко", "原質"),
                         ex.useCrunch
-                            ? L("Crunch ON (smaller size, slight compression). Click to turn OFF for full sharpness.", "Crunch ВКЛ (меньше вес, есть сжатие). Нажми, чтобы выключить для исходной чёткости.", "Crunch ON（クリックでOFF）")
-                            : L("Crunch OFF (maximum original sharpness). Click to enable Crunch.", "Crunch ВЫКЛ (исходная максимальная чёткость). Нажми, чтобы включить Crunch.", "Crunch OFF（オリジナル品質）")),
+                            ? L("Extra Crunch compression ON: smaller VRChat avatar file size, slightly softer fine details. Click to turn OFF for full sharpness.",
+                                "Доп. сжатие Crunch ВКЛ: сильно уменьшает вес аватара в МБ для VRChat, но слегка снижает чёткость мелких деталей. Нажми, чтобы вернуть максимальную чёткость.",
+                                "Crunch圧縮ON（容量削減）。クリックでオリジナル品質へ。")
+                            : L("No extra compression: maximum original texture sharpness (larger file size). Click to enable Crunch.",
+                                "Без доп. сжатия: максимальная исходная чёткость текстуры (вес аватара больше). Нажми, чтобы включить сжатие Crunch.",
+                                "圧縮なし（オリジナル最大画質）。")),
                     EditorStyles.miniButton,
                     GUILayout.Width(58));
                 GUI.backgroundColor = Color.white;
                 if (nextCrunch != ex.useCrunch)
                 {
                     ex.useCrunch = nextCrunch;
-                    editedEx = ex;
                     modified = true;
                 }
 
@@ -608,8 +616,7 @@ namespace VrcRadialMenuStudio
             if (modified)
             {
                 VrcRadialMenuBuilder.SaveTextureQualityExceptions(avatarRoot, outputBaseFolder, texOptExceptions);
-                if (editedEx != null && !EditorApplication.isPlaying)
-                    ApplySingleExceptionImmediately(editedEx);
+                texOptExceptionsDirty = true;
             }
         }
 
@@ -786,6 +793,7 @@ namespace VrcRadialMenuStudio
             var excMap = BuildExceptionTextureQualityMap();
             if (excMap.Count == 0) return;
             int changed = ApplyTextureQualitySettingsWithExceptions(excMap.Keys, 2048, false, excMap);
+            texOptExceptionsDirty = false;
             cachedTexOptSignature = -1;
             ShowNotification(new GUIContent(L(
                 $"Exceptions applied: {changed}/{excMap.Count} textures updated",
