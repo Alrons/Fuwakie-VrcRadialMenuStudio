@@ -2,7 +2,7 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
-## [1.2.0-beta.1] - 2026-12-15
+## [1.2.0] - 2026-12-15
 ### Added
 - **External BlendShape system detection (`ModularAvatarShapeChanger`, Avatar Optimizer `RemoveMeshByBlendShape`, and outfit-scoped `ModularAvatarMergeAnimator` FX clips):**
   - Outfit BlendShapes driven non-destructively (where live body weights read `0` in Edit Mode) are now automatically detected and listed inside the slot's **BlendShapes** inspector card with one-click individual (`+`) or batch (`Import All`) import.
