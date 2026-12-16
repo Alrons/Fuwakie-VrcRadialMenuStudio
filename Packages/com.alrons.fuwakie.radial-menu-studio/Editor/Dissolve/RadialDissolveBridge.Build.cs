@@ -1300,7 +1300,7 @@ namespace VrcRadialMenuStudio
                         // В видимом состоянии покоя (effVis == true) НЕ пишем кривую Dissolve,
                         // чтобы полное растворение всего аватара (Fuwakie lilToon / Poiyomi) могло свободно растворить эту вещь вместе с телом!
                         // Также не перебиваем родной FX-тоггл m_Enabled у аксессуаров с анимацией m_Enabled в FX!
-                        if ((r.enabled || !effVis) && !isNativeFxControlled)
+                        if ((r.enabled || !effVis || !safeActive) && !isNativeFxControlled)
                         {
                             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, rType, "m_Enabled"), new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v)));
                         }
@@ -1509,7 +1509,7 @@ namespace VrcRadialMenuStudio
                 if (r is MeshRenderer && (!r.TryGetComponent<MeshFilter>(out var checkMf) || checkMf == null || checkMf.sharedMesh == null)) continue;
                 string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot.transform);
                 bool isNativeFxControlled = nativeFxEnabledPaths != null && nativeFxEnabledPaths.Contains(rPath);
-                bool allowEnabledCurve = r.enabled && !isNativeFxControlled;
+                bool allowEnabledCurve = (r.enabled || !safeActive) && !isNativeFxControlled;
                 Type rType = r.GetType();
                 var smats = r.sharedMaterials;
 

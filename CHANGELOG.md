@@ -2,6 +2,12 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.3] - 2026-12-16
+### Fixed
+- **Clean rest-pose restoration for PhysBone accessories (`Reset When Disabled` & `Animator` culling):** Automatically enables `resetWhenDisabled` on managed non-posing `VRCPhysBone` components and sets child accessory `Animator` components to `AlwaysAnimate` during build, preventing gravity-compounded droop in Unity Editor / Gesture Manager when accessories are toggled or re-enabled.
+- **Zero Edit-Mode `GameObject.SetActive(false)` on physics/MA accessories:** Spawn-state application and Scene Preview buttons now keep PhysBone / Modular Avatar / Animator accessory roots active and toggle only their visual `Renderer.enabled` state, while dissolve clip builders reliably write `m_Enabled` curves even when renderers start disabled in Edit Mode.
+- **Automatic rebuild prompt after package updates:** Added a builder revision check to project manifests so updating the package via VCC / ALCOM automatically flags outdated saved slots for rebuild, ensuring testers never silently preview stale clips from an older release.
+
 ## [1.2.2] - 2026-12-16
 ### Fixed
 - **Preserved PhysBone / Animator / Modular Avatar physics on toggle:** Accessories containing `VRCPhysBone`, `DynamicBone`, embedded `Animator`, `ModularAvatarBoneProxy` / `MergeArmature`, or nested armatures are now toggled via `Renderer.m_Enabled` instead of cycling `GameObject.m_IsActive` (`0 <-> 1`), preventing PhysBone re-initialization and compounded gravity droop after toggling items off and back on.

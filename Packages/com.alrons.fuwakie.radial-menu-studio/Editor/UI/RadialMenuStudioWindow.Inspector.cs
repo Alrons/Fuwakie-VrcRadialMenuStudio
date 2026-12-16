@@ -2218,7 +2218,7 @@ namespace VrcRadialMenuStudio
             if (valid.Count == 0) return;
 
             bool prevChanged = GUI.changed;
-            bool anyVisible = valid.Any(g => g.activeSelf);
+            bool anyVisible = valid.Any(VrcRadialMenuBuilder.IsSafeObjectVisibleInScene);
             var prevBg = GUI.backgroundColor;
             GUI.backgroundColor = anyVisible ? new Color(0.95f, 0.78f, 0.42f) : new Color(0.42f, 0.84f, 0.90f);
             string lbl = anyVisible
@@ -2232,8 +2232,7 @@ namespace VrcRadialMenuStudio
                 bool targetState = !anyVisible;
                 foreach (var go in valid)
                 {
-                    Undo.RecordObject(go, "Toggle Radial Item Preview");
-                    go.SetActive(targetState);
+                    VrcRadialMenuBuilder.ApplySafeSpawnVisibilityInScene(go, targetState);
                 }
                 SceneView.RepaintAll();
             }

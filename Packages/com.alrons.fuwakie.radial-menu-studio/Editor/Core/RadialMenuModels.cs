@@ -426,6 +426,7 @@ namespace VrcRadialMenuStudio
     public class RadialStudioProjectManifest
     {
         public int version = 1;
+        public int builderRevision = 0;
         public List<RadialSavedFolderRecord> folders = new List<RadialSavedFolderRecord>();
         public List<RadialSavedItemRecord> items = new List<RadialSavedItemRecord>();
         public List<RadialTextureQualityException> textureQualityExceptions = new List<RadialTextureQualityException>();

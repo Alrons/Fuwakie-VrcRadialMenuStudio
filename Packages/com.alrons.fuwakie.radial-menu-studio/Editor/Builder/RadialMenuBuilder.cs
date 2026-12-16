@@ -46,6 +46,8 @@ namespace VrcRadialMenuStudio
     /// </summary>
     public static partial class VrcRadialMenuBuilder
     {
+        public const int CurrentBuilderRevision = 123;
+
         public static string EnsureAssetFolder(string assetPath)
         {
             assetPath = assetPath.Replace('\\', '/').TrimEnd('/');
@@ -535,6 +537,21 @@ namespace VrcRadialMenuStudio
                     foreach (var on in og.outfits)
                         if (on?.targetObjects != null) managedStudioObjs.AddRange(on.targetObjects);
             NeutralizeConflictingClothModularAvatarToggles(avatarRoot, managedStudioObjs, avFolder);
+
+            var allPhysBoneManaged = new List<GameObject>(managedStudioObjs);
+            foreach (var ni in newItems)
+            {
+                if (ni.node?.hideWhileActiveExtraObjects != null) allPhysBoneManaged.AddRange(ni.node.hideWhileActiveExtraObjects);
+                if (ni.node?.enableWhileActiveExtraObjects != null) allPhysBoneManaged.AddRange(ni.node.enableWhileActiveExtraObjects);
+            }
+            foreach (var og in outfitFolders)
+                if (og.outfits != null)
+                    foreach (var on in og.outfits)
+                    {
+                        if (on?.hideWhileActiveExtraObjects != null) allPhysBoneManaged.AddRange(on.hideWhileActiveExtraObjects);
+                        if (on?.enableWhileActiveExtraObjects != null) allPhysBoneManaged.AddRange(on.enableWhileActiveExtraObjects);
+                    }
+            SanitizeManagedPhysBonesAndAnimators(avatarRoot, allPhysBoneManaged);
 
             // Создаём или пересобираем чистый VrcRadialStudio_FX.controller
             string ctrlPath = $"{avFolder}/VrcRadialStudio_FX.controller";
@@ -1265,8 +1282,7 @@ namespace VrcRadialMenuStudio
                     : new HashSet<GameObject>();
                 foreach (var go in allPoolObjs)
                 {
-                    Undo.RecordObject(go, "Apply Pool Spawn");
-                    go.SetActive(activeSpawnObjs.Contains(go));
+                    ApplySafeSpawnVisibilityInScene(go, activeSpawnObjs.Contains(go));
                 }
             }
 
@@ -1579,9 +1595,8 @@ namespace VrcRadialMenuStudio
 
                 foreach (var go in node.targetObjects.Where(g => g != null))
                 {
-                    Undo.RecordObject(go, "Apply Radial Item Spawn");
                     bool activeAtSpawn = invertedObjs.Contains(go) ? !node.defaultActiveAtSpawn : node.defaultActiveAtSpawn;
-                    go.SetActive(activeAtSpawn);
+                    ApplySafeSpawnVisibilityInScene(go, activeAtSpawn);
                 }
 
                 summary.itemsBuilt++;
@@ -1777,8 +1792,7 @@ namespace VrcRadialMenuStudio
                     : new HashSet<GameObject>();
                 foreach (var go in allFolderObjects)
                 {
-                    Undo.RecordObject(go, "Apply Outfit Spawn");
-                    go.SetActive(activeAtSpawnObjs.Contains(go));
+                    ApplySafeSpawnVisibilityInScene(go, activeAtSpawnObjs.Contains(go));
                 }
             }
 
@@ -3326,7 +3340,7 @@ namespace VrcRadialMenuStudio
             Func<RadialMenuNode, List<GameObject>> resolveHiddenObjectsFunc)
         {
             if (avatarRoot == null || rootMenu == null || string.IsNullOrEmpty(avFolder)) return;
-            var manifest = new RadialStudioProjectManifest();
+            var manifest = new RadialStudioProjectManifest { builderRevision = CurrentBuilderRevision };
 
             void Walk(RadialMenuNode folder)
             {
@@ -4157,6 +4171,22 @@ namespace VrcRadialMenuStudio
                 }
             }
             ResolveDefaultIgnorePass(rootMenu);
+
+            if (manifest != null && manifest.builderRevision < CurrentBuilderRevision)
+            {
+                void MarkOutdatedSlotsUnsaved(RadialMenuNode folder)
+                {
+                    if (folder?.children == null) return;
+                    foreach (var c in folder.children)
+                    {
+                        if (c == null || c.slotKind == RadialSlotKind.Empty) continue;
+                        if (!c.isExistingVrc && (c.slotKind == RadialSlotKind.ItemOrOutfit || c.slotKind == RadialSlotKind.BlendShapeSlider))
+                            c.isSaved = false;
+                        if (c.IsFolder) MarkOutdatedSlotsUnsaved(c);
+                    }
+                }
+                MarkOutdatedSlotsUnsaved(rootMenu);
+            }
         }
 
         private static void RecoverTargetObjectsFromStudioFx(GameObject avatarRoot, AnimatorController fxCtrl, string paramName, float matchVal, RadialMenuNode node)

@@ -63,6 +63,98 @@ namespace VrcRadialMenuStudio
             return true;
         }
 
+        internal static bool IsSafeObjectVisibleInScene(GameObject go)
+        {
+            if (go == null || !go.activeSelf) return false;
+            if (IsSafeToToggleGameObjectActive(go)) return true;
+            var renderers = go.GetComponentsInChildren<Renderer>(true);
+            bool anyValid = false;
+            foreach (var r in renderers)
+            {
+                if (!IsValidVisualRenderer(r)) continue;
+                anyValid = true;
+                if (r.enabled) return true;
+            }
+            return !anyValid;
+        }
+
+        internal static void ApplySafeSpawnVisibilityInScene(GameObject go, bool visible)
+        {
+            if (go == null) return;
+            if (IsSafeToToggleGameObjectActive(go))
+            {
+                Undo.RecordObject(go, "Apply Safe Spawn Visibility");
+                if (go.activeSelf != visible)
+                    go.SetActive(visible);
+                return;
+            }
+
+            if (!go.activeSelf)
+            {
+                Undo.RecordObject(go, "Keep PhysBone Root Active");
+                go.SetActive(true);
+            }
+
+            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!IsValidVisualRenderer(r)) continue;
+                if (r.enabled != visible)
+                {
+                    Undo.RecordObject(r, "Apply Safe Renderer Visibility");
+                    r.enabled = visible;
+                    EditorUtility.SetDirty(r);
+                }
+            }
+        }
+
+        internal static void SanitizeManagedPhysBonesAndAnimators(GameObject avatarRoot, IEnumerable<GameObject> targetObjects)
+        {
+            if (avatarRoot == null || targetObjects == null) return;
+            var visited = new HashSet<GameObject>();
+            foreach (var go in targetObjects)
+            {
+                if (go == null || go == avatarRoot || !go.transform.IsChildOf(avatarRoot.transform)) continue;
+                if (!visited.Add(go)) continue;
+
+                foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    if (mb == null) continue;
+                    string tn = mb.GetType().Name;
+                    if (tn.IndexOf("VRCPhysBone", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (tn.IndexOf("Collider", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+
+                    try
+                    {
+                        var so = new SerializedObject(mb);
+                        var allowPosingProp = so.FindProperty("allowPosing");
+                        var resetProp = so.FindProperty("resetWhenDisabled");
+                        bool allowsPosing = allowPosingProp != null && allowPosingProp.propertyType == SerializedPropertyType.Boolean && allowPosingProp.boolValue;
+                        if (!allowsPosing && resetProp != null && resetProp.propertyType == SerializedPropertyType.Boolean && !resetProp.boolValue)
+                        {
+                            Undo.RecordObject(mb, "Enable PhysBone ResetWhenDisabled");
+                            resetProp.boolValue = true;
+                            so.ApplyModifiedPropertiesWithoutUndo();
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(mb);
+                            EditorUtility.SetDirty(mb);
+                        }
+                    }
+                    catch { }
+                }
+
+                foreach (var anim in go.GetComponentsInChildren<Animator>(true))
+                {
+                    if (anim == null || anim.gameObject == avatarRoot) continue;
+                    if (anim.cullingMode != AnimatorCullingMode.AlwaysAnimate)
+                    {
+                        Undo.RecordObject(anim, "Set Accessory Animator AlwaysAnimate");
+                        anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(anim);
+                        EditorUtility.SetDirty(anim);
+                    }
+                }
+            }
+        }
+
         private static void WriteSafeToggleVisibility(AnimationClip clip, GameObject avatarRoot, GameObject go, bool visible)
         {
             string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
