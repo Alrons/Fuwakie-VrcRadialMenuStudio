@@ -18,6 +18,55 @@ namespace VrcRadialMenuStudio
 
         private const string SharedLiteAssetsFolder = "Assets/VrcRadialMenuStudio/Shared";
 
+        private static void EnsureLiteNoiseTextureMipStreaming(string assetPath, Texture2D tex)
+        {
+            if (!string.IsNullOrEmpty(assetPath) && AssetImporter.GetAtPath(assetPath) is TextureImporter ti)
+            {
+                bool needReimport =
+                    ti.textureType != TextureImporterType.Default ||
+                    ti.sRGBTexture ||
+                    ti.wrapMode != TextureWrapMode.Repeat ||
+                    ti.filterMode != FilterMode.Bilinear ||
+                    !ti.mipmapEnabled ||
+                    !ti.streamingMipmaps ||
+                    ti.maxTextureSize != 256 ||
+                    ti.textureCompression != TextureImporterCompression.Compressed ||
+                    !ti.crunchedCompression ||
+                    ti.compressionQuality != 80;
+                if (needReimport)
+                {
+                    ti.textureType = TextureImporterType.Default;
+                    ti.sRGBTexture = false;
+                    ti.wrapMode = TextureWrapMode.Repeat;
+                    ti.filterMode = FilterMode.Bilinear;
+                    ti.mipmapEnabled = true;
+                    ti.streamingMipmaps = true;
+                    ti.maxTextureSize = 256;
+                    ti.textureCompression = TextureImporterCompression.Compressed;
+                    ti.crunchedCompression = true;
+                    ti.compressionQuality = 80;
+                    ti.SaveAndReimport();
+                }
+                return;
+            }
+
+            if (tex != null)
+            {
+                try
+                {
+                    var so = new SerializedObject(tex);
+                    var prop = so.FindProperty("m_StreamingMipmaps");
+                    if (prop != null && prop.propertyType == SerializedPropertyType.Boolean && !prop.boolValue)
+                    {
+                        prop.boolValue = true;
+                        so.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(tex);
+                    }
+                }
+                catch { }
+            }
+        }
+
         private static Texture2D GetOrCreateLiteNoiseTextureAsset(string liteMatFolder)
         {
             string sharedFolder = SharedLiteAssetsFolder;
@@ -25,29 +74,33 @@ namespace VrcRadialMenuStudio
                 sharedFolder = liteMatFolder;
             if (string.IsNullOrEmpty(sharedFolder)) return null;
 
-            string noisePath = $"{sharedFolder}/LiteDissolveNoise.asset";
-            var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(noisePath);
-            if (existing != null) return existing;
+            // Включаем Mip Streaming на старых LiteDissolveNoise.asset, если они ещё используются материалами
+            string legacySharedAsset = $"{sharedFolder}/LiteDissolveNoise.asset";
+            var legacySharedTex = AssetDatabase.LoadAssetAtPath<Texture2D>(legacySharedAsset);
+            if (legacySharedTex != null)
+                EnsureLiteNoiseTextureMipStreaming(legacySharedAsset, legacySharedTex);
 
-            // Мигрируем если раньше шум был создан в папке аватара
             if (!string.IsNullOrEmpty(liteMatFolder))
             {
-                string legacyPath = $"{liteMatFolder}/LiteDissolveNoise.asset";
-                var legacyTex = AssetDatabase.LoadAssetAtPath<Texture2D>(legacyPath);
-                if (legacyTex != null && !string.Equals(legacyPath, noisePath, StringComparison.OrdinalIgnoreCase))
+                string legacyLocalAsset = $"{liteMatFolder}/LiteDissolveNoise.asset";
+                if (!string.Equals(legacyLocalAsset, legacySharedAsset, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (string.IsNullOrEmpty(AssetDatabase.MoveAsset(legacyPath, noisePath)))
-                        return AssetDatabase.LoadAssetAtPath<Texture2D>(noisePath) ?? legacyTex;
+                    var legacyLocalTex = AssetDatabase.LoadAssetAtPath<Texture2D>(legacyLocalAsset);
+                    if (legacyLocalTex != null)
+                        EnsureLiteNoiseTextureMipStreaming(legacyLocalAsset, legacyLocalTex);
                 }
             }
 
-            const int size = 128;
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
+            string pngPath = $"{sharedFolder}/LiteDissolveNoise.png";
+            var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath);
+            if (existing != null)
             {
-                name = "LiteDissolveNoise",
-                wrapMode = TextureWrapMode.Repeat,
-                filterMode = FilterMode.Bilinear
-            };
+                EnsureLiteNoiseTextureMipStreaming(pngPath, existing);
+                return AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath) ?? existing;
+            }
+
+            const int size = 128;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false);
             var cols = new Color[size * size];
             for (int y = 0; y < size; y++)
             {
@@ -63,9 +116,17 @@ namespace VrcRadialMenuStudio
                 }
             }
             tex.SetPixels(cols);
-            tex.Apply(updateMipmaps: true, makeNoLongerReadable: false);
-            AssetDatabase.CreateAsset(tex, noisePath);
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(noisePath) ?? tex;
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            byte[] pngBytes = tex.EncodeToPNG();
+            UnityEngine.Object.DestroyImmediate(tex);
+
+            string fullPath = Path.Combine(Directory.GetCurrentDirectory(), pngPath);
+            string dir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(fullPath, pngBytes);
+            AssetDatabase.ImportAsset(pngPath, ImportAssetOptions.ForceUpdate);
+            EnsureLiteNoiseTextureMipStreaming(pngPath, null);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(pngPath);
         }
 
         private static Material GetOrCreateLiteInvisibleClipMaterial(string liteMatFolder)

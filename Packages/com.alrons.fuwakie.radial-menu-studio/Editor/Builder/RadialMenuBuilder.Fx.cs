@@ -38,26 +38,10 @@ namespace VrcRadialMenuStudio
             {
                 if (comp == null) continue;
                 string tn = comp.GetType().Name;
-                if (tn.IndexOf("ModularAvatarMergeArmature", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    tn.IndexOf("ModularAvatarBoneProxy", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    tn.IndexOf("ModularAvatarMeshSettings", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    tn.IndexOf("VRCPhysBone", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    tn.IndexOf("DynamicBone", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    tn.Equals("Animator", StringComparison.Ordinal))
-                {
+                if (tn.IndexOf("DynamicBone", StringComparison.OrdinalIgnoreCase) >= 0)
                     return false;
-                }
-            }
-
-            foreach (Transform tr in go.GetComponentsInChildren<Transform>(true))
-            {
-                if (tr == null || tr == go.transform) continue;
-                string n = tr.name;
-                if (n.StartsWith("Armature", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(n, "Hips", StringComparison.OrdinalIgnoreCase))
-                {
+                if (comp is Animator anim && anim.runtimeAnimatorController != null)
                     return false;
-                }
             }
 
             return true;
@@ -83,6 +67,16 @@ namespace VrcRadialMenuStudio
             if (go == null) return;
             if (IsSafeToToggleGameObjectActive(go))
             {
+                foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!IsValidVisualRenderer(r)) continue;
+                    if (!r.enabled && r.gameObject.activeSelf)
+                    {
+                        Undo.RecordObject(r, "Restore Outfit Renderer Enabled");
+                        r.enabled = true;
+                        EditorUtility.SetDirty(r);
+                    }
+                }
                 Undo.RecordObject(go, "Apply Safe Spawn Visibility");
                 if (go.activeSelf != visible)
                     go.SetActive(visible);
@@ -128,8 +122,11 @@ namespace VrcRadialMenuStudio
                         var so = new SerializedObject(mb);
                         var allowPosingProp = so.FindProperty("allowPosing");
                         var resetProp = so.FindProperty("resetWhenDisabled");
+                        var gravityProp = so.FindProperty("gravity");
                         bool allowsPosing = allowPosingProp != null && allowPosingProp.propertyType == SerializedPropertyType.Boolean && allowPosingProp.boolValue;
-                        if (!allowsPosing && resetProp != null && resetProp.propertyType == SerializedPropertyType.Boolean && !resetProp.boolValue)
+                        float gravityVal = (gravityProp != null && gravityProp.propertyType == SerializedPropertyType.Float) ? gravityProp.floatValue : 0f;
+                        if (resetProp != null && resetProp.propertyType == SerializedPropertyType.Boolean && !resetProp.boolValue &&
+                            (!allowsPosing || Mathf.Abs(gravityVal) > 0.001f))
                         {
                             Undo.RecordObject(mb, "Enable PhysBone ResetWhenDisabled");
                             resetProp.boolValue = true;
@@ -150,6 +147,20 @@ namespace VrcRadialMenuStudio
                         anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                         PrefabUtility.RecordPrefabInstancePropertyModifications(anim);
                         EditorUtility.SetDirty(anim);
+                    }
+                }
+
+                if (IsSafeToToggleGameObjectActive(go))
+                {
+                    foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (!IsValidVisualRenderer(r)) continue;
+                        if (!r.enabled && r.gameObject.activeSelf)
+                        {
+                            Undo.RecordObject(r, "Restore Outfit Renderer Enabled");
+                            r.enabled = true;
+                            EditorUtility.SetDirty(r);
+                        }
                     }
                 }
             }

@@ -46,7 +46,7 @@ namespace VrcRadialMenuStudio
     /// </summary>
     public static partial class VrcRadialMenuBuilder
     {
-        public const int CurrentBuilderRevision = 123;
+        public const int CurrentBuilderRevision = 126;
 
         public static string EnsureAssetFolder(string assetPath)
         {
@@ -4271,9 +4271,19 @@ namespace VrcRadialMenuStudio
                         {
                             if (go == null || go == avatarRoot || !go.transform.IsChildOf(avatarRoot.transform)) continue;
                             if (!visited.Add(go)) continue;
-                            if (IsSafeToToggleGameObjectActive(go)) continue;
 
-                            if (!go.activeSelf) return true;
+                            if (IsSafeToToggleGameObjectActive(go) && go.activeSelf)
+                            {
+                                bool anyValid = false;
+                                bool allDisabled = true;
+                                foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                                {
+                                    if (!IsValidVisualRenderer(r) || !r.gameObject.activeSelf) continue;
+                                    anyValid = true;
+                                    if (r.enabled) { allDisabled = false; break; }
+                                }
+                                if (anyValid && allDisabled) return true;
+                            }
 
                             foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true))
                             {
@@ -4286,8 +4296,11 @@ namespace VrcRadialMenuStudio
                                     var so = new SerializedObject(mb);
                                     var allowPosingProp = so.FindProperty("allowPosing");
                                     var resetProp = so.FindProperty("resetWhenDisabled");
+                                    var gravityProp = so.FindProperty("gravity");
                                     bool allowsPosing = allowPosingProp != null && allowPosingProp.propertyType == SerializedPropertyType.Boolean && allowPosingProp.boolValue;
-                                    if (!allowsPosing && resetProp != null && resetProp.propertyType == SerializedPropertyType.Boolean && !resetProp.boolValue)
+                                    float gravityVal = (gravityProp != null && gravityProp.propertyType == SerializedPropertyType.Float) ? gravityProp.floatValue : 0f;
+                                    if (resetProp != null && resetProp.propertyType == SerializedPropertyType.Boolean && !resetProp.boolValue &&
+                                        (!allowsPosing || Mathf.Abs(gravityVal) > 0.001f))
                                         return true;
                                 }
                                 catch { }

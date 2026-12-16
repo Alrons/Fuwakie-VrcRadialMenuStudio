@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.6] - 2026-12-16
+### Fixed
+- **Eliminated NDMF Mip Streaming warning on `LiteDissolveNoise`:** Basic Dissolve Lite now generates its shared noise texture as a compressed `.png` with `Mip Streaming` enabled (and automatically enables `m_StreamingMipmaps` on any legacy `.asset` noise texture already referenced by existing materials).
+- **Restored clean `GameObject.SetActive` toggling for outfits & PhysBone accessories:** Outfits with `ModularAvatarMergeArmature` / `VRCPhysBone` / empty FBX `Animator`s are now toggled via their root `GameObject` active checkbox (`m_IsActive`) instead of staying permanently active with individually disabled `SkinnedMeshRenderer`s — restoring convenient one-click Scene/Inspector previewing and pausing unworn outfit PhysBones in VRChat for better performance, while still preventing PhysBone gravity droop via automatic `Reset When Disabled` sanitization.
+
 ## [1.2.5] - 2026-12-16
 ### Fixed
 - **Crash-safe atomic menu & FX controller builds:** Studio no longer clears `VRCExpressionsMenu` assets or deletes the existing `VrcRadialStudio_FX.controller` at the beginning of a build; instead, it builds into a temporary controller and commits menu/FX updates atomically only after all materials, clips, and layers succeed, preventing failed builds from wiping configured menus.
