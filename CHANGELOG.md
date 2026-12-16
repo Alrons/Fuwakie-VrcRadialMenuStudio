@@ -2,6 +2,15 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.12] - 2026-12-16
+### Fixed
+- **Menu scanner now detects VRCFury Toggle/Puppet/Modes features and nested Modular Avatar Menu Groups:** Expanded the root menu reader to recognize VRCFury `Toggle` (including radial sliders), `Puppet`, and `Modes` features as well as `ModularAvatarMenuGroup` and nested wrapper hierarchies under `ModularAvatarMenuInstaller`, ensuring all existing avatar controls appear accurately in the radial wheel.
+- **BlendShape controls now take priority over external outfit/VRCFury FX layers:** Raised the Studio FX merge priority and added an avatar preprocess pass that reorders Studio BlendShape and override layers after third-party/VRCFury outfit layers (and before full-avatar dissolve layers) so configured BlendShape toggles and radial dials are no longer overwritten by other clothing layers.
+- **BlendShape Dial Slider `At 0%` / `At 100%` sliders now mark unsaved changes and live-preview:** Editing min/max dial values now immediately updates the scene preview and flags the slot for saving.
+
+### Changed
+- **Default first-open UI language set to Japanese (`JP`):** On first launch (when no saved user preference exists yet), the Studio interface now defaults to Japanese while continuing to remember each user's chosen language (`EN / RU / JP`).
+
 ## [1.2.11] - 2026-12-16
 ### Fixed
 - **Prevented dissolve transitions and VFX particles from firing on avatar equip in VRChat:** Added a `0.25s` silent spawn-settle state (`Init_Spawn`) to dissolve toggle, pooled outfit slot, and dissolve VFX Animator layers so VRChat ExpressionParameters (default, saved, and synced values) settle cleanly before routing directly into static `Init_ON`/`Init_OFF`/`Idle` states without triggering false dissolve-in/dissolve-out animations or mid-air particle slices on spawn.

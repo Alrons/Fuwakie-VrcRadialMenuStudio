@@ -2115,8 +2115,6 @@ namespace VrcRadialMenuStudio
                     }
                 }
 
-                if (refBySlot.Count == 0) return true;
-
                 // Находим объединённый FX-контроллер на VRCAvatarDescriptor
                 Component desc = null;
                 foreach (var c in avatarGameObject.GetComponents<Component>())
@@ -2133,6 +2131,7 @@ namespace VrcRadialMenuStudio
                 var renamedPropsCache = new Dictionary<int, List<string>>();
                 int totalInjectedCount = 0;
                 int totalPreservedRenamedCount = 0;
+                int totalReorderedControllers = 0;
 
                 for (int i = 0; i < layersProp.arraySize; i++)
                 {
@@ -2142,66 +2141,78 @@ namespace VrcRadialMenuStudio
                     var origCtrl = elem.FindPropertyRelative("animatorController")?.objectReferenceValue as AnimatorController;
                     if (origCtrl == null || origCtrl.layers == null) continue;
 
+                    bool needsBsReorder = NeedsStudioBlendShapePriorityReorder(origCtrl.layers);
+
                     var clipCache = new Dictionary<AnimationClip, AnimationClip>();
                     var fxSwappedSlots = new HashSet<string>(StringComparer.Ordinal);
                     var renamedAnimatedDissolveSlots = new Dictionary<string, Material>(StringComparer.Ordinal);
                     int injectedCount = 0;
                     int preservedRenamedCount = 0;
 
-                    var animatedFloatPropsByPath = CollectAnimatedMaterialFloatPropsByPath(origCtrl);
-
-                    foreach (var layer in origCtrl.layers)
+                    if (refBySlot.Count > 0)
                     {
-                        if (layer?.stateMachine == null) continue;
-                        InjectStateMachineSwaps(
-                            layer.stateMachine,
-                            refBySlot,
-                            multiMaterialPaths,
-                            animatedFloatPropsByPath,
-                            renamedPropsCache,
-                            matCache,
-                            clipCache,
-                            fxSwappedSlots,
-                            renamedAnimatedDissolveSlots,
-                            ref injectedCount,
-                            ref preservedRenamedCount);
-                    }
+                        var animatedFloatPropsByPath = CollectAnimatedMaterialFloatPropsByPath(origCtrl);
 
-                    if (fxSwappedSlots.Count > 0 || renamedAnimatedDissolveSlots.Count > 0)
-                    {
                         foreach (var layer in origCtrl.layers)
                         {
                             if (layer?.stateMachine == null) continue;
-                            PatchLiteDissolveStateMachineClips(
+                            InjectStateMachineSwaps(
                                 layer.stateMachine,
-                                avatarGameObject,
+                                refBySlot,
+                                multiMaterialPaths,
+                                animatedFloatPropsByPath,
+                                renamedPropsCache,
+                                matCache,
+                                clipCache,
                                 fxSwappedSlots,
                                 renamedAnimatedDissolveSlots,
-                                clipCache);
+                                ref injectedCount,
+                                ref preservedRenamedCount);
+                        }
+
+                        if (fxSwappedSlots.Count > 0 || renamedAnimatedDissolveSlots.Count > 0)
+                        {
+                            foreach (var layer in origCtrl.layers)
+                            {
+                                if (layer?.stateMachine == null) continue;
+                                PatchLiteDissolveStateMachineClips(
+                                    layer.stateMachine,
+                                    avatarGameObject,
+                                    fxSwappedSlots,
+                                    renamedAnimatedDissolveSlots,
+                                    clipCache);
+                            }
                         }
                     }
 
-                    bool hasAnyClipReplacement = clipCache.Any(kv => kv.Key != null && kv.Value != null && kv.Key != kv.Value);
-                    if (!hasAnyClipReplacement)
+                    bool hasAnyClipReplacement = refBySlot.Count > 0 && clipCache.Any(kv => kv.Key != null && kv.Value != null && kv.Key != kv.Value);
+                    if (!hasAnyClipReplacement && !needsBsReorder)
                         continue;
 
                     AnimatorController workingCtrl = PrepareWritableController(origCtrl, soDesc, elem, desc, isRealBuild, out UnityEngine.Object subAssetContainer);
                     if (workingCtrl == null)
                         continue;
 
-                    if (isRealBuild)
+                    if (hasAnyClipReplacement)
                     {
-                        var toPersist = new List<UnityEngine.Object>();
-                        toPersist.AddRange(matCache.Values);
-                        foreach (var kv in clipCache)
+                        if (isRealBuild)
                         {
-                            if (kv.Key != null && kv.Value != null && kv.Key != kv.Value)
-                                toPersist.Add(kv.Value);
+                            var toPersist = new List<UnityEngine.Object>();
+                            toPersist.AddRange(matCache.Values);
+                            foreach (var kv in clipCache)
+                            {
+                                if (kv.Key != null && kv.Value != null && kv.Key != kv.Value)
+                                    toPersist.Add(kv.Value);
+                            }
+                            PersistBuildSubAssets(toPersist, workingCtrl, ref subAssetContainer);
                         }
-                        PersistBuildSubAssets(toPersist, workingCtrl, ref subAssetContainer);
+
+                        ReplaceClipsInController(workingCtrl, clipCache, isRealBuild);
                     }
 
-                    ReplaceClipsInController(workingCtrl, clipCache, isRealBuild);
+                    if (needsBsReorder && ReorderStudioBlendShapeLayers(workingCtrl))
+                        totalReorderedControllers++;
+
                     if (isRealBuild)
                     {
                         EditorUtility.SetDirty(workingCtrl);
@@ -2217,6 +2228,12 @@ namespace VrcRadialMenuStudio
                         $"Non-destructively injected Lite Dissolve into {totalInjectedCount} native FX Material Swap(s) (preserved {totalPreservedRenamedCount} Animated-Renamed slot(s)).",
                         $"Неразрушающе встроен Lite Dissolve в {totalInjectedCount} родных Material Swap в FX (защищено слотов Animated-Renamed: {totalPreservedRenamedCount}).",
                         $"ネイティブ FX のマテリアル切替 {totalInjectedCount} 件に Lite ディゾルブを注入しました（Animated-Renamed 保護: {totalPreservedRenamedCount} 件）。");
+
+                if (totalReorderedControllers > 0)
+                    RadialLoc.Log(
+                        $"Prioritized Studio BlendShape/Override layers after outfit/VRCFury FX layers on {totalReorderedControllers} controller(s).",
+                        $"Поднят приоритет BlendShape/Override-слоёв Studio поверх слоёв одежды/VRCFury в {totalReorderedControllers} FX-контроллере(ах).",
+                        $"Studio の BlendShape / Override レイヤーを衣装・VRCFury FX レイヤーより後に配置しました（{totalReorderedControllers} 件）。");
             }
             catch (Exception ex)
             {
@@ -2225,6 +2242,86 @@ namespace VrcRadialMenuStudio
                     $"Примечание предобработки Lite Dissolve: {ex.Message}",
                     $"Lite ディゾルブ前処理の注記: {ex.Message}");
             }
+            return true;
+        }
+
+        private static bool IsStudioBlendShapePriorityLayer(string layerName)
+        {
+            if (string.IsNullOrEmpty(layerName)) return false;
+            return layerName.StartsWith("RadialBS_", StringComparison.Ordinal) ||
+                   layerName.StartsWith("RadialToggle_RadialBS_", StringComparison.Ordinal) ||
+                   layerName.StartsWith("RadialEdit_", StringComparison.Ordinal) ||
+                   layerName.StartsWith("RadialEditHide_", StringComparison.Ordinal);
+        }
+
+        private static bool IsFullAvatarDissolveLayer(string layerName)
+        {
+            if (string.IsNullOrEmpty(layerName)) return false;
+            return string.Equals(layerName, "AvatarDissolve", StringComparison.Ordinal) ||
+                   string.Equals(layerName, "PoiDissolve", StringComparison.Ordinal) ||
+                   layerName.StartsWith("Dissolve_", StringComparison.Ordinal) ||
+                   layerName.StartsWith("PoiDissolve_", StringComparison.Ordinal) ||
+                   layerName.StartsWith("PBTrigger_", StringComparison.Ordinal) ||
+                   layerName.StartsWith("AvatarDissolve_", StringComparison.Ordinal);
+        }
+
+        private static List<AnimatorControllerLayer> BuildReorderedStudioLayers(AnimatorControllerLayer[] layers)
+        {
+            if (layers == null || layers.Length <= 1) return null;
+
+            var regular = new List<AnimatorControllerLayer>(layers.Length);
+            var studioBs = new List<AnimatorControllerLayer>();
+            var fullDissolve = new List<AnimatorControllerLayer>();
+
+            // Layer 0 (Base Layer) всегда остаётся первым
+            regular.Add(layers[0]);
+            for (int i = 1; i < layers.Length; i++)
+            {
+                var l = layers[i];
+                string n = l != null ? l.name : string.Empty;
+                if (IsStudioBlendShapePriorityLayer(n))
+                    studioBs.Add(l);
+                else if (IsFullAvatarDissolveLayer(n))
+                    fullDissolve.Add(l);
+                else
+                    regular.Add(l);
+            }
+
+            if (studioBs.Count == 0) return null;
+
+            var result = new List<AnimatorControllerLayer>(layers.Length);
+            result.AddRange(regular);
+            result.AddRange(studioBs);
+            result.AddRange(fullDissolve);
+            return result;
+        }
+
+        private static bool NeedsStudioBlendShapePriorityReorder(AnimatorControllerLayer[] layers)
+        {
+            var desired = BuildReorderedStudioLayers(layers);
+            if (desired == null || desired.Count != layers.Length) return false;
+            for (int i = 0; i < layers.Length; i++)
+            {
+                if (!ReferenceEquals(desired[i], layers[i]))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool ReorderStudioBlendShapeLayers(AnimatorController ctrl)
+        {
+            if (ctrl == null || ctrl.layers == null || ctrl.layers.Length <= 1) return false;
+            var desired = BuildReorderedStudioLayers(ctrl.layers);
+            if (desired == null || desired.Count != ctrl.layers.Length) return false;
+
+            bool changed = false;
+            for (int i = 0; i < ctrl.layers.Length; i++)
+            {
+                if (!ReferenceEquals(desired[i], ctrl.layers[i])) { changed = true; break; }
+            }
+            if (!changed) return false;
+
+            ctrl.layers = desired.ToArray();
             return true;
         }
 

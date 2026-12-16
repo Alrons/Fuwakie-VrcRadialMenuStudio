@@ -477,7 +477,7 @@ namespace VrcRadialMenuStudio
                 if (soM.FindProperty("animator") != null) soM.FindProperty("animator").objectReferenceValue = fxCtrl;
                 if (soM.FindProperty("layerType") != null) soM.FindProperty("layerType").intValue = 5; // FX
                 if (soM.FindProperty("pathMode") != null) soM.FindProperty("pathMode").intValue = 1; // Absolute
-                if (soM.FindProperty("layerPriority") != null) soM.FindProperty("layerPriority").intValue = 1;
+                if (soM.FindProperty("layerPriority") != null) soM.FindProperty("layerPriority").intValue = 100;
                 if (soM.FindProperty("matchAvatarWriteDefaults") != null) soM.FindProperty("matchAvatarWriteDefaults").boolValue = true;
                 soM.ApplyModifiedPropertiesWithoutUndo();
 

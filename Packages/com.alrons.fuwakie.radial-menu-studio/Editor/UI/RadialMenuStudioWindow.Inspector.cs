@@ -1518,8 +1518,21 @@ namespace VrcRadialMenuStudio
             }
             else
             {
-                node.radialMinValue = EditorGUILayout.Slider(L("At 0% on Dial", "При 0% на колесе", "0%時の値"), node.radialMinValue, 0f, 100f);
-                node.radialMaxValue = EditorGUILayout.Slider(L("At 100% on Dial", "При 100% на колесе", "100%時の値"), node.radialMaxValue, 0f, 100f);
+                float nextMin = EditorGUILayout.Slider(L("At 0% on Dial", "При 0% на колесе", "0%時の値"), node.radialMinValue, 0f, 100f);
+                if (!Mathf.Approximately(nextMin, node.radialMinValue))
+                {
+                    node.radialMinValue = nextMin;
+                    node.isSaved = false;
+                    PreviewBlendShape(node.radialBlendShapeRenderer, node.radialBlendShapeName, Mathf.Lerp(node.radialMinValue, node.radialMaxValue, radialSliderPreview01));
+                }
+
+                float nextMax = EditorGUILayout.Slider(L("At 100% on Dial", "При 100% на колесе", "100%時の値"), node.radialMaxValue, 0f, 100f);
+                if (!Mathf.Approximately(nextMax, node.radialMaxValue))
+                {
+                    node.radialMaxValue = nextMax;
+                    node.isSaved = false;
+                    PreviewBlendShape(node.radialBlendShapeRenderer, node.radialBlendShapeName, Mathf.Lerp(node.radialMinValue, node.radialMaxValue, radialSliderPreview01));
+                }
 
                 float spawnPct = Mathf.Clamp(node.radialDefault01 * 100f, 0f, 100f);
                 float nextSpawnPct = EditorGUILayout.Slider(L("At Spawn (%)", "При спавне (%)", "初期位置 (%)"), spawnPct, 0f, 100f);
@@ -1799,6 +1812,54 @@ namespace VrcRadialMenuStudio
             return null;
         }
 
+        private static Texture2D ExtractTexture2DFromProperty(SerializedProperty prop)
+        {
+            if (prop == null) return null;
+            if (prop.propertyType == SerializedPropertyType.ObjectReference)
+                return prop.objectReferenceValue as Texture2D;
+
+            var copy = prop.Copy();
+            var end = copy.GetEndProperty();
+            bool enter = true;
+            while (copy.NextVisible(enter) && !SerializedProperty.EqualContents(copy, end))
+            {
+                enter = true;
+                if (copy.propertyType == SerializedPropertyType.ObjectReference &&
+                    copy.objectReferenceValue is Texture2D tex)
+                {
+                    return tex;
+                }
+                else if (copy.propertyType == SerializedPropertyType.String &&
+                         copy.name.IndexOf("guid", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                         !string.IsNullOrEmpty(copy.stringValue))
+                {
+                    string assetPath = AssetDatabase.GUIDToAssetPath(copy.stringValue);
+                    if (!string.IsNullOrEmpty(assetPath))
+                    {
+                        var loaded = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+                        if (loaded != null) return loaded;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static void AddUniqueExistingControlNode(RadialMenuNode folder, RadialMenuNode node)
+        {
+            if (folder == null || node == null) return;
+            folder.EnsureChildren();
+            string cleanTitle = RadialRichTextUtility.StripRichText(node.title ?? string.Empty).Trim();
+            bool exists = folder.children.Any(x =>
+                x != null &&
+                x.isExistingVrc &&
+                x.nativeControlType == node.nativeControlType &&
+                string.Equals(RadialRichTextUtility.StripRichText(x.title ?? string.Empty).Trim(), cleanTitle, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(x.nativeParamName ?? string.Empty, node.nativeParamName ?? string.Empty, StringComparison.Ordinal) &&
+                string.Equals(x.nativeSubParamName ?? string.Empty, node.nativeSubParamName ?? string.Empty, StringComparison.Ordinal));
+            if (!exists)
+                folder.children.Add(node);
+        }
+
         private static RadialMenuNode FindFolderByMenuAsset(RadialMenuNode folder, ScriptableObject targetAsset)
         {
             if (folder == null || targetAsset == null) return null;
@@ -1859,8 +1920,8 @@ namespace VrcRadialMenuStudio
                 return;
             }
 
-            // Поддержка нового формата Modular Avatar (MA Menu Item без отдельного asset-файла)
-            ReadModularAvatarMenuItemsFromGameObject(installerComp.gameObject, targetFolder, visitedMenus, 0, lookForSelfOrChildren: true);
+            // Поддержка нового формата Modular Avatar (MA Menu Item / Menu Group без отдельного asset-файла)
+            ReadModularAvatarMenuItemsFromGameObject(installerComp.gameObject, targetFolder, visitedMenus, 0, lookForSelfOrChildren: true, visitedGos: new HashSet<GameObject>());
         }
 
         private static void ReadModularAvatarMenuItemsFromGameObject(
@@ -1868,17 +1929,23 @@ namespace VrcRadialMenuStudio
             RadialMenuNode targetFolder,
             HashSet<ScriptableObject> visitedMenus,
             int depth,
-            bool lookForSelfOrChildren)
+            bool lookForSelfOrChildren,
+            HashSet<GameObject> visitedGos = null)
         {
-            if (go == null || targetFolder == null || depth > 5) return;
+            if (go == null || targetFolder == null || depth > 6) return;
+            if (visitedGos == null) visitedGos = new HashSet<GameObject>();
+            if (!visitedGos.Add(go)) return;
+
             Component directMenuItem = null;
+            Component menuGroup = null;
             foreach (var c in go.GetComponents<Component>())
             {
-                if (c != null && !(c is Behaviour b && !b.enabled) && c.GetType().Name == "ModularAvatarMenuItem")
-                {
+                if (c == null || (c is Behaviour b && !b.enabled)) continue;
+                string typeName = c.GetType().Name;
+                if (directMenuItem == null && typeName == "ModularAvatarMenuItem")
                     directMenuItem = c;
-                    break;
-                }
+                else if (menuGroup == null && typeName == "ModularAvatarMenuGroup")
+                    menuGroup = c;
             }
 
             if (directMenuItem != null)
@@ -1924,7 +1991,7 @@ namespace VrcRadialMenuStudio
                         foreach (Transform ch in otherGo.transform)
                         {
                             if (ch != null && ch.gameObject.activeInHierarchy)
-                                ReadModularAvatarMenuItemsFromGameObject(ch.gameObject, node, visitedMenus, depth + 1, lookForSelfOrChildren: false);
+                                ReadModularAvatarMenuItemsFromGameObject(ch.gameObject, node, visitedMenus, depth + 1, lookForSelfOrChildren: true, visitedGos: visitedGos);
                         }
                     }
                     else if (subMenu != null)
@@ -1933,8 +2000,23 @@ namespace VrcRadialMenuStudio
                     }
                 }
 
-                targetFolder.EnsureChildren();
-                targetFolder.children.Add(node);
+                AddUniqueExistingControlNode(targetFolder, node);
+                return;
+            }
+
+            if (menuGroup != null)
+            {
+                var gSo = new SerializedObject(menuGroup);
+                var targetGo = gSo.FindProperty("targetObject")?.objectReferenceValue as GameObject ?? go;
+                if (targetGo != null)
+                {
+                    foreach (Transform ch in targetGo.transform)
+                    {
+                        if (ch == null || !ch.gameObject.activeInHierarchy) continue;
+                        if (HasEnabledComponentNamed(ch.gameObject, "ModularAvatarMenuInstaller")) continue;
+                        ReadModularAvatarMenuItemsFromGameObject(ch.gameObject, targetFolder, visitedMenus, depth + 1, lookForSelfOrChildren: true, visitedGos: visitedGos);
+                    }
+                }
                 return;
             }
 
@@ -1942,10 +2024,140 @@ namespace VrcRadialMenuStudio
             {
                 foreach (Transform ch in go.transform)
                 {
-                    if (ch != null && ch.gameObject.activeInHierarchy)
-                        ReadModularAvatarMenuItemsFromGameObject(ch.gameObject, targetFolder, visitedMenus, depth, lookForSelfOrChildren: false);
+                    if (ch == null || !ch.gameObject.activeInHierarchy) continue;
+                    if (HasEnabledComponentNamed(ch.gameObject, "ModularAvatarMenuInstaller")) continue;
+                    ReadModularAvatarMenuItemsFromGameObject(ch.gameObject, targetFolder, visitedMenus, depth + 1, lookForSelfOrChildren: true, visitedGos: visitedGos);
                 }
             }
+        }
+
+        private static bool HasEnabledComponentNamed(GameObject go, string componentTypeName)
+        {
+            if (go == null) return false;
+            foreach (var c in go.GetComponents<Component>())
+            {
+                if (c != null && !(c is Behaviour b && !b.enabled) && c.GetType().Name == componentTypeName)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool TryProcessVrcFuryFeatureProperty(SerializedProperty featProp, RadialMenuNode rootFolder, HashSet<ScriptableObject> visited)
+        {
+            if (featProp == null || rootFolder == null) return false;
+
+            // 1. FullController (content.menus / feature.menus)
+            var menusProp = featProp.FindPropertyRelative("menus");
+            if (menusProp != null && menusProp.isArray && menusProp.arraySize > 0)
+            {
+                for (int i = 0; i < menusProp.arraySize; i++)
+                {
+                    var el = menusProp.GetArrayElementAtIndex(i);
+                    string prefix = el.FindPropertyRelative("prefix")?.stringValue ?? string.Empty;
+                    var targetFolder = string.IsNullOrWhiteSpace(prefix)
+                        ? rootFolder
+                        : EnsureVirtualMenuPath(rootFolder, prefix, "VRCFury");
+
+                    var menuObj = ExtractMenuAssetFromProperty(el.FindPropertyRelative("menu") ?? el);
+                    if (menuObj != null && !visited.Contains(menuObj))
+                        ReadVrcMenuRecursive(menuObj, targetFolder, "VRCFury", visited, 0);
+                }
+                return true;
+            }
+
+            string managedType = featProp.managedReferenceFullTypename ?? string.Empty;
+            bool isToggle = managedType.EndsWith(".Toggle", StringComparison.Ordinal) ||
+                            string.Equals(managedType, "Toggle", StringComparison.Ordinal);
+            bool isPuppet = managedType.EndsWith(".Puppet", StringComparison.Ordinal) ||
+                            string.Equals(managedType, "Puppet", StringComparison.Ordinal);
+            bool isModes = managedType.EndsWith(".Modes", StringComparison.Ordinal) ||
+                           string.Equals(managedType, "Modes", StringComparison.Ordinal);
+
+            // 2. VRCFury Toggle / Puppet (including slider=true -> RadialPuppet 203)
+            if (isToggle || isPuppet)
+            {
+                string rawName = featProp.FindPropertyRelative("name")?.stringValue ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(rawName))
+                    return true;
+
+                bool isSlider = isPuppet || (featProp.FindPropertyRelative("slider")?.boolValue ?? false);
+                int cType = isSlider ? 203 : 102;
+
+                var enableIconProp = featProp.FindPropertyRelative("enableIcon");
+                bool useIcon = enableIconProp == null || enableIconProp.boolValue;
+                Texture2D icon = useIcon ? ExtractTexture2DFromProperty(featProp.FindPropertyRelative("icon")) : null;
+
+                bool useGlobalParam = featProp.FindPropertyRelative("useGlobalParam")?.boolValue ?? false;
+                string paramName = useGlobalParam ? (featProp.FindPropertyRelative("globalParam")?.stringValue ?? string.Empty) : string.Empty;
+
+                string trimmedPath = rawName.Trim().Trim('/');
+                if (string.IsNullOrEmpty(trimmedPath))
+                    return true;
+
+                RadialMenuNode targetFolder = rootFolder;
+                string leafTitle = trimmedPath;
+                int lastSlash = trimmedPath.LastIndexOf('/');
+                if (lastSlash > 0)
+                {
+                    string prefix = trimmedPath.Substring(0, lastSlash);
+                    leafTitle = trimmedPath.Substring(lastSlash + 1).Trim();
+                    targetFolder = EnsureVirtualMenuPath(rootFolder, prefix, "VRCFury");
+                }
+                if (string.IsNullOrEmpty(leafTitle))
+                    return true;
+
+                var node = new RadialMenuNode
+                {
+                    title = leafTitle,
+                    slotKind = RadialSlotKind.ExistingVrcControl,
+                    customIcon = icon,
+                    isExistingVrc = true,
+                    isSaved = true,
+                    nativeControlType = cType,
+                    nativeParamName = cType == 203 ? string.Empty : paramName,
+                    nativeSubParamName = cType == 203 ? paramName : string.Empty,
+                    nativeControlValue = 1f,
+                    nativeSourceTag = "VRCFury"
+                };
+                AddUniqueExistingControlNode(targetFolder, node);
+                return true;
+            }
+
+            // 3. VRCFury Modes (SubMenu with mode entries)
+            if (isModes)
+            {
+                string rawName = featProp.FindPropertyRelative("name")?.stringValue ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(rawName))
+                    return true;
+
+                var modesFolder = EnsureVirtualMenuPath(rootFolder, rawName.Trim().Trim('/'), "VRCFury");
+                var modesProp = featProp.FindPropertyRelative("modes");
+                if (modesProp != null && modesProp.isArray)
+                {
+                    for (int i = 0; i < modesProp.arraySize; i++)
+                    {
+                        var mEl = modesProp.GetArrayElementAtIndex(i);
+                        string modeName = mEl.FindPropertyRelative("name")?.stringValue;
+                        if (string.IsNullOrWhiteSpace(modeName))
+                            modeName = $"Mode {i + 1}";
+
+                        var node = new RadialMenuNode
+                        {
+                            title = modeName,
+                            slotKind = RadialSlotKind.ExistingVrcControl,
+                            isExistingVrc = true,
+                            isSaved = true,
+                            nativeControlType = 102,
+                            nativeControlValue = 1f,
+                            nativeSourceTag = "VRCFury"
+                        };
+                        AddUniqueExistingControlNode(modesFolder, node);
+                    }
+                }
+                return true;
+            }
+
+            return false;
         }
 
         private static void ReadRootLevelVrcFuryMenus(Component vfComp, RadialMenuNode rootFolder, HashSet<ScriptableObject> visited)
@@ -1953,23 +2165,24 @@ namespace VrcRadialMenuStudio
             try
             {
                 var so = new SerializedObject(vfComp);
-                var menusProp = so.FindProperty("content.menus");
-                if (menusProp != null && menusProp.isArray && menusProp.arraySize > 0)
-                {
-                    for (int i = 0; i < menusProp.arraySize; i++)
-                    {
-                        var el = menusProp.GetArrayElementAtIndex(i);
-                        string prefix = el.FindPropertyRelative("prefix")?.stringValue ?? string.Empty;
-                        var targetFolder = string.IsNullOrWhiteSpace(prefix)
-                            ? rootFolder
-                            : EnsureVirtualMenuPath(rootFolder, prefix, "VRCFury");
+                bool handledAny = false;
 
-                        var menuObj = ExtractMenuAssetFromProperty(el.FindPropertyRelative("menu") ?? el);
-                        if (menuObj != null && !visited.Contains(menuObj))
-                            ReadVrcMenuRecursive(menuObj, targetFolder, "VRCFury", visited, 0);
+                var contentProp = so.FindProperty("content");
+                if (contentProp != null && TryProcessVrcFuryFeatureProperty(contentProp, rootFolder, visited))
+                    handledAny = true;
+
+                var legacyFeatures = so.FindProperty("config.features");
+                if (legacyFeatures != null && legacyFeatures.isArray && legacyFeatures.arraySize > 0)
+                {
+                    for (int i = 0; i < legacyFeatures.arraySize; i++)
+                    {
+                        if (TryProcessVrcFuryFeatureProperty(legacyFeatures.GetArrayElementAtIndex(i), rootFolder, visited))
+                            handledAny = true;
                     }
-                    return;
                 }
+
+                if (handledAny)
+                    return;
 
                 // Fallback для других версий VRCFury: учитываем prefix / subMenuPath если он есть, вместо того чтобы отбрасывать!
                 var it = so.GetIterator();

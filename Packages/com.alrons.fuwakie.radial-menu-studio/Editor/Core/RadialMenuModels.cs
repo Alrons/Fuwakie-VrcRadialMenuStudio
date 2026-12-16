@@ -26,7 +26,7 @@ namespace VrcRadialMenuStudio
             get
             {
                 if (cachedLangVal < 0)
-                    cachedLangVal = EditorPrefs.GetInt(LangPrefsKey, (int)RadialUiLanguage.Russian);
+                    cachedLangVal = EditorPrefs.GetInt(LangPrefsKey, (int)RadialUiLanguage.Japanese);
                 return (RadialUiLanguage)cachedLangVal;
             }
             set
