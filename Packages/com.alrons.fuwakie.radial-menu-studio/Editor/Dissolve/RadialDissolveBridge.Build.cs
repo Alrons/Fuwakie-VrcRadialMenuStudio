@@ -2057,9 +2057,33 @@ namespace VrcRadialMenuStudio
             }
         }
 
+        private static void DeactivateAllDissolveVfxObjects(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return;
+            foreach (Transform ch in avatarRoot.transform)
+            {
+                if (ch == null) continue;
+                bool isDissolveVfx =
+                    ch.name.StartsWith("DissolveVFX", StringComparison.OrdinalIgnoreCase) ||
+                    ch.name.StartsWith("FuwakieRadialVfx_", StringComparison.OrdinalIgnoreCase);
+                if (!isDissolveVfx) continue;
+
+                foreach (var ps in ch.GetComponentsInChildren<ParticleSystem>(true))
+                {
+                    if (ps == null) continue;
+                    var em = ps.emission;
+                    if (em.enabled) em.enabled = false;
+                    ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+                if (ch.gameObject.activeSelf)
+                    ch.gameObject.SetActive(false);
+            }
+        }
+
         public bool OnPreprocessAvatar(GameObject avatarGameObject)
         {
             if (avatarGameObject == null) return true;
+            DeactivateAllDissolveVfxObjects(avatarGameObject);
             bool isRealBuild = !EditorApplication.isPlayingOrWillChangePlaymode;
             if (isRealBuild)
                 CleanupBuildTempAssets();

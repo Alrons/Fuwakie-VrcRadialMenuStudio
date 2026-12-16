@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.11] - 2026-12-16
+### Fixed
+- **Prevented dissolve transitions and VFX particles from firing on avatar equip in VRChat:** Added a `0.25s` silent spawn-settle state (`Init_Spawn`) to dissolve toggle, pooled outfit slot, and dissolve VFX Animator layers so VRChat ExpressionParameters (default, saved, and synced values) settle cleanly before routing directly into static `Init_ON`/`Init_OFF`/`Idle` states without triggering false dissolve-in/dissolve-out animations or mid-air particle slices on spawn.
+- **Ensured dissolve VFX hierarchies are deactivated and stopped before VRChat build:** Added an avatar preprocess guard that disables and clears any dissolve VFX objects and particle emitters before avatar upload or Play Mode.
+
 ## [1.2.10] - 2026-12-16
 ### Fixed
 - **Fixed shared BlendShapes being overwritten back to `0` on pooled/default outfits:** Moved the shared BlendShape baseline layer (`RadialSharedBS_Base`) strictly below all pooled, outfit-folder, and individual item layers, scanned all BlendShape owners uniformly (pools, items, outfit folders, toggle BlendShapes), and prevented inactive pool/outfit states from overwriting shared BlendShapes or leaking fallback BlendShapes when another sibling outfit is active.

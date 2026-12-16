@@ -263,6 +263,12 @@ namespace VrcRadialMenuStudio
 
         private static AnimationCurve ConstantCurve(float v) => new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v));
 
+        private static float ComputeSpawnSettleSpeed(AnimationClip clip, float targetSeconds = 0.25f)
+        {
+            float len = (clip != null && clip.length > 0.001f) ? clip.length : 1.0f;
+            return Mathf.Clamp(len / Mathf.Max(0.05f, targetSeconds), 0.01f, 10f);
+        }
+
         private static AnimationClip CreateOrReplaceClip(string path, AnimationClip clip)
         {
             if (AssetDatabase.LoadAssetAtPath<AnimationClip>(path) != null)
@@ -703,6 +709,12 @@ namespace VrcRadialMenuStudio
                 var sm = new AnimatorStateMachine { name = $"RadialDissolveSlot_{intParamName}_{gIdx}" };
                 AddLayerToController(ctrl, addedLayers++, sm.name, sm);
 
+                bool startsOnByDefault = g.allowedVals.Contains(defaultVal);
+                AnimationClip spawnSlotClip = startsOnByDefault ? initOnClip : initOffClip;
+                var stInitSpawn = sm.AddState("Init_Spawn", new Vector3(20, 100, 0));
+                stInitSpawn.motion = spawnSlotClip; stInitSpawn.writeDefaultValues = false;
+                stInitSpawn.speed = ComputeSpawnSettleSpeed(spawnSlotClip, 0.25f);
+
                 var stInitOff = sm.AddState("Init_OFF", new Vector3(220, 40, 0));
                 stInitOff.motion = initOffClip; stInitOff.writeDefaultValues = false;
                 var stInitOn = sm.AddState("Init_ON", new Vector3(220, 160, 0));
@@ -714,7 +726,7 @@ namespace VrcRadialMenuStudio
                 var stDissOff = sm.AddState("Dissolve_OFF", new Vector3(500, 160, 0));
                 stDissOff.motion = dissOffClip; stDissOff.writeDefaultValues = false;
 
-                sm.defaultState = g.allowedVals.Contains(defaultVal) ? stInitOn : stInitOff;
+                sm.defaultState = stInitSpawn;
 
                 if (steadyParamsByVal != null && steadyParamsByVal.Count > 0)
                 {
@@ -726,6 +738,7 @@ namespace VrcRadialMenuStudio
                     {
                         if (!ctrl.parameters.Any(p => p.name == osp.paramName))
                             ctrl.AddParameter(new AnimatorControllerParameter { name = osp.paramName, type = AnimatorControllerParameterType.Bool, defaultBool = osp.isDefault });
+                        TryAttachVrcParameterDriverSet(stInitSpawn, osp.paramName, startsOnByDefault ? 1f : 0f);
                         TryAttachVrcParameterDriverSet(stInitOn, osp.paramName, 1f);
                         TryAttachVrcParameterDriverSet(stInitOff, osp.paramName, 0f);
                         TryAttachVrcParameterDriverSet(stDissOn, osp.paramName, 0f);
@@ -737,6 +750,35 @@ namespace VrcRadialMenuStudio
                 var tFinOff = stDissOff.AddTransition(stInitOff); tFinOff.hasExitTime = true; tFinOff.exitTime = 1f; tFinOff.duration = 0f;
 
                 bool guardGroupWithConditionalZero = conditionalZeroFallback && g.allowedVals.Contains(fallbackVal);
+                foreach (int v in g.allowedVals)
+                {
+                    var tSpawnOn = stInitSpawn.AddTransition(stInitOn);
+                    tSpawnOn.hasExitTime = true; tSpawnOn.exitTime = 1f; tSpawnOn.duration = 0f;
+                    tSpawnOn.AddCondition(AnimatorConditionMode.Equals, v, intParamName);
+                }
+                if (guardGroupWithConditionalZero)
+                {
+                    var tSpawnRevOn = stInitSpawn.AddTransition(stInitOn);
+                    tSpawnRevOn.hasExitTime = true; tSpawnRevOn.exitTime = 1f; tSpawnRevOn.duration = 0f;
+                    tSpawnRevOn.AddCondition(AnimatorConditionMode.Equals, 0, intParamName);
+                    foreach (var sib in fallbackSiblings)
+                        AddParamInactiveCondition(tSpawnRevOn, sib.paramName, sib.paramType);
+                }
+                var tSpawnOff = stInitSpawn.AddTransition(stInitOff);
+                tSpawnOff.hasExitTime = true; tSpawnOff.exitTime = 1f; tSpawnOff.duration = 0f;
+                foreach (int v in g.allowedVals)
+                    tSpawnOff.AddCondition(AnimatorConditionMode.NotEqual, v, intParamName);
+                if (guardGroupWithConditionalZero)
+                {
+                    tSpawnOff.AddCondition(AnimatorConditionMode.NotEqual, 0, intParamName);
+                    foreach (var sib in fallbackSiblings)
+                    {
+                        var tSpawnSibOff = stInitSpawn.AddTransition(stInitOff);
+                        tSpawnSibOff.hasExitTime = true; tSpawnSibOff.exitTime = 1f; tSpawnSibOff.duration = 0f;
+                        tSpawnSibOff.AddCondition(AnimatorConditionMode.Equals, 0, intParamName);
+                        AddParamActiveCondition(tSpawnSibOff, sib.paramName, sib.paramType);
+                    }
+                }
                 foreach (int v in g.allowedVals)
                 {
                     var tStartOn = stInitOff.AddTransition(stDissOn);
@@ -886,10 +928,26 @@ namespace VrcRadialMenuStudio
                     playMap[vs.val] = stPlay;
                     if (vs.val == defaultVal) vfxSm.defaultState = stIdle;
                 }
-                if (vfxSm.defaultState == null && idleMap.ContainsKey(0))
-                    vfxSm.defaultState = idleMap[0];
+                var defaultIdleState = idleMap.TryGetValue(defaultVal, out var defVfxIdle)
+                    ? defVfxIdle
+                    : (idleMap.TryGetValue(0, out var zeroVfxIdle) ? zeroVfxIdle : idleMap.Values.First());
+                var stVfxSpawn = vfxSm.AddState("Init_Spawn", new Vector3(20, 40, 0));
+                stVfxSpawn.motion = defaultIdleState.motion;
+                stVfxSpawn.writeDefaultValues = false;
+                stVfxSpawn.speed = ComputeSpawnSettleSpeed(defaultIdleState.motion as AnimationClip, 0.25f);
+                vfxSm.defaultState = stVfxSpawn;
 
                 var allVals = idleMap.Keys.ToList();
+                foreach (int v in allVals)
+                {
+                    var tVfxSpawn = stVfxSpawn.AddTransition(idleMap[v]);
+                    tVfxSpawn.hasExitTime = true; tVfxSpawn.exitTime = 1f; tVfxSpawn.duration = 0f;
+                    tVfxSpawn.AddCondition(AnimatorConditionMode.Equals, v, intParamName);
+                }
+                var tVfxSpawnFallback = stVfxSpawn.AddTransition(defaultIdleState);
+                tVfxSpawnFallback.hasExitTime = true; tVfxSpawnFallback.exitTime = 1f; tVfxSpawnFallback.duration = 0f;
+                foreach (int v in allVals)
+                    tVfxSpawnFallback.AddCondition(AnimatorConditionMode.NotEqual, v, intParamName);
                 foreach (int fromV in allVals)
                 {
                     var fromIdle = idleMap[fromV];
@@ -1037,6 +1095,11 @@ namespace VrcRadialMenuStudio
             var sm = new AnimatorStateMachine { name = $"RadialDissolve_{paramName}" };
             AddLayerToController(ctrl, layerIdx, sm.name, sm);
 
+            AnimationClip spawnToggleClip = defaultOn ? initOnClip : initOffClip;
+            var stInitSpawn = sm.AddState("Init_Spawn", new Vector3(20, 100, 0));
+            stInitSpawn.motion = spawnToggleClip; stInitSpawn.writeDefaultValues = false;
+            stInitSpawn.speed = ComputeSpawnSettleSpeed(spawnToggleClip, 0.25f);
+
             var stInitOff = sm.AddState("Init_OFF", new Vector3(220, 40, 0));
             stInitOff.motion = initOffClip; stInitOff.writeDefaultValues = false;
             var stInitOn = sm.AddState("Init_ON", new Vector3(220, 160, 0));
@@ -1046,12 +1109,13 @@ namespace VrcRadialMenuStudio
             var stDissOff = sm.AddState("Dissolve_OFF", new Vector3(500, 160, 0));
             stDissOff.motion = dissolveOffClip; stDissOff.writeDefaultValues = false;
 
-            sm.defaultState = defaultOn ? stInitOn : stInitOff;
+            sm.defaultState = stInitSpawn;
 
             if (!string.IsNullOrEmpty(steadyStateBoolParam))
             {
                 if (!ctrl.parameters.Any(p => p.name == steadyStateBoolParam))
                     ctrl.AddParameter(new AnimatorControllerParameter { name = steadyStateBoolParam, type = AnimatorControllerParameterType.Bool, defaultBool = defaultOn });
+                TryAttachVrcParameterDriverSet(stInitSpawn, steadyStateBoolParam, defaultOn ? 1f : 0f);
                 TryAttachVrcParameterDriverSet(stInitOn, steadyStateBoolParam, 1f);
                 TryAttachVrcParameterDriverSet(stInitOff, steadyStateBoolParam, 0f);
                 TryAttachVrcParameterDriverSet(stDissOn, steadyStateBoolParam, 0f);
@@ -1083,6 +1147,41 @@ namespace VrcRadialMenuStudio
                 TryAttachVrcParameterDriverReset(stDissOn, combinedResetNames);
 
             bool hasFallbackSibs = isFallback && fallbackSiblings != null && fallbackSiblings.Count > 0;
+            if (isFallback && !hasFallbackSibs)
+            {
+                var tSpawnAlwaysOn = stInitSpawn.AddTransition(stInitOn);
+                tSpawnAlwaysOn.hasExitTime = true; tSpawnAlwaysOn.exitTime = 1f; tSpawnAlwaysOn.duration = 0f;
+            }
+            else
+            {
+                var tSpawnOn = stInitSpawn.AddTransition(stInitOn);
+                tSpawnOn.hasExitTime = true; tSpawnOn.exitTime = 1f; tSpawnOn.duration = 0f;
+                AddParamActiveCondition(tSpawnOn, paramName, pType);
+
+                if (hasFallbackSibs)
+                {
+                    var tSpawnRevOn = stInitSpawn.AddTransition(stInitOn);
+                    tSpawnRevOn.hasExitTime = true; tSpawnRevOn.exitTime = 1f; tSpawnRevOn.duration = 0f;
+                    AddParamInactiveCondition(tSpawnRevOn, paramName, pType);
+                    foreach (var sib in fallbackSiblings)
+                        AddParamInactiveCondition(tSpawnRevOn, sib.paramName, sib.paramType);
+
+                    foreach (var sib in fallbackSiblings)
+                    {
+                        var tSpawnSibOff = stInitSpawn.AddTransition(stInitOff);
+                        tSpawnSibOff.hasExitTime = true; tSpawnSibOff.exitTime = 1f; tSpawnSibOff.duration = 0f;
+                        AddParamInactiveCondition(tSpawnSibOff, paramName, pType);
+                        AddParamActiveCondition(tSpawnSibOff, sib.paramName, sib.paramType);
+                    }
+                }
+                else
+                {
+                    var tSpawnOff = stInitSpawn.AddTransition(stInitOff);
+                    tSpawnOff.hasExitTime = true; tSpawnOff.exitTime = 1f; tSpawnOff.duration = 0f;
+                    AddParamInactiveCondition(tSpawnOff, paramName, pType);
+                }
+            }
+
             var tStartOn = stInitOff.AddTransition(stDissOn); tStartOn.hasExitTime = false; tStartOn.duration = 0f; AddParamActiveCondition(tStartOn, paramName, pType);
             if (hasFallbackSibs)
             {
