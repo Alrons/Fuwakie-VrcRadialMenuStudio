@@ -269,6 +269,39 @@
           },
           "url": "https://github.com/Alrons/Fuwakie-VrcRadialMenuStudio/releases/download/v1.2.3/com.alrons.fuwakie.radial-menu-studio-1.2.3.zip",
           "zipSHA256": "84090a895a67123def1b02dbf07d121258976bbb13a5bd84e5b9b5a342ac9723"
+        },
+        "1.2.4": {
+          "name": "com.alrons.fuwakie.radial-menu-studio",
+          "displayName": "Fuwakie VRC Radial Menu Studio",
+          "version": "1.2.4",
+          "unity": "2022.3",
+          "description": "[Beta] Visual VRChat Radial Menu builder & avatar wardrobe/blendshape/material-variant studio with built-in Basic Dissolve Lite (lilToon & Poiyomi), Texture Quality Optimizer, Modular Avatar & VRCFury integration, and Gesture Manager live testing.",
+          "keywords": [
+            "vrchat",
+            "vrc",
+            "radial-menu",
+            "avatar",
+            "modular-avatar",
+            "ndmf",
+            "liltoon",
+            "poiyomi",
+            "dissolve",
+            "editor"
+          ],
+          "license": "MIT",
+          "author": {
+            "name": "Alrons",
+            "url": "https://alrons.booth.pm/"
+          },
+          "repository": {
+            "type": "git",
+            "url": "https://github.com/Alrons/Fuwakie-VrcRadialMenuStudio.git"
+          },
+          "vpmDependencies": {
+            "com.vrchat.avatars": ">=3.5.0"
+          },
+          "url": "https://github.com/Alrons/Fuwakie-VrcRadialMenuStudio/releases/download/v1.2.4/com.alrons.fuwakie.radial-menu-studio-1.2.4.zip",
+          "zipSHA256": "1815bc94fa02b70c804856a186d2b39a5b1692b88c0f4d62c3db9d8e51f61a6e"
         }
       }
     }
