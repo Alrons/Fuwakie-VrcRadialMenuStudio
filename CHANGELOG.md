@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.9] - 2026-12-16
+### Fixed
+- **Fixed VRChat upload dropping the merged FX controller:** Prevented build-time dissolve Material Swap hooks from replacing `baseAnimationLayers[FX]` with unpersisted in-memory `AnimatorController`, `AnimationClip`, and `Material` instances during VRChat builds (which caused Unity's prefab exporter to serialize FX as `null` in the uploaded `.vrca` even though Play Mode / Gesture Manager worked normally). When no clips require modification, no controller clone is created at all; when swap clips are modified on a real build, all controller, clip, and material assets are persisted cleanly and cleaned up on postprocess.
+- **Fixed Expression Parameters `bitWidth` defaulting to `0` (2-bit quantization):** Parameter serialization and isolated Expression Parameters syncing now explicitly assign `bitWidth = 8` for `Float`/`Int` parameters and `bitWidth = 1` for `Bool` parameters, plus automatically sanitize existing zero-width entries on scene load and pre-upload build so smooth radial dials and multi-state integer pools retain full precision in live VRChat.
+
 ## [1.2.8] - 2026-12-16
 ### Fixed
 - **Eliminated infinite dissolve loop & dual active buttons on `Default` fallback items:** Fixed one-way `Hide while active` from a standard toggle onto a `Default` fallback outfit so enabling the new outfit properly turns off the `Default` parameter (instead of keeping both buttons active), and added missing inactive-state guards on fallback `Init_ON -> Dissolve_OFF` transitions so a `Default` outfit can never loop `Init_ON <-> Dissolve_OFF <-> Init_OFF <-> Dissolve_ON` indefinitely.

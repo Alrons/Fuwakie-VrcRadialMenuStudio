@@ -1905,9 +1905,165 @@ namespace VrcRadialMenuStudio
     {
         public int callbackOrder => 2050;
 
+        private const string BuildTempFolder = "Assets/VrcRadialMenuStudio/_BuildTemp";
+        private static readonly List<string> s_buildTempPaths = new List<string>();
+
+        internal static void CleanupBuildTempAssets()
+        {
+            if (s_buildTempPaths.Count > 0)
+            {
+                for (int i = s_buildTempPaths.Count - 1; i >= 0; i--)
+                {
+                    string p = s_buildTempPaths[i];
+                    if (!string.IsNullOrEmpty(p) && AssetDatabase.LoadMainAssetAtPath(p) != null)
+                        AssetDatabase.DeleteAsset(p);
+                }
+                s_buildTempPaths.Clear();
+            }
+
+            if (AssetDatabase.IsValidFolder(BuildTempFolder))
+            {
+                string[] guids = AssetDatabase.FindAssets(string.Empty, new[] { BuildTempFolder });
+                if (guids == null || guids.Length == 0)
+                    AssetDatabase.DeleteAsset(BuildTempFolder);
+            }
+        }
+
+        private static void EnsureBuildTempFolder()
+        {
+            if (AssetDatabase.IsValidFolder(BuildTempFolder)) return;
+            if (!AssetDatabase.IsValidFolder("Assets/VrcRadialMenuStudio"))
+                AssetDatabase.CreateFolder("Assets", "VrcRadialMenuStudio");
+            if (!AssetDatabase.IsValidFolder(BuildTempFolder))
+                AssetDatabase.CreateFolder("Assets/VrcRadialMenuStudio", "_BuildTemp");
+        }
+
+        private static bool IsDisposableBuildController(AnimatorController ctrl)
+        {
+            if (ctrl == null) return false;
+            string p = AssetDatabase.GetAssetPath(ctrl);
+            if (string.IsNullOrEmpty(p)) return false;
+            return p.StartsWith("Packages/nadena.dev.ndmf/__Generated/", StringComparison.OrdinalIgnoreCase) ||
+                   p.IndexOf("/_BuildTemp/", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static AnimatorController PrepareWritableController(
+            AnimatorController origCtrl,
+            SerializedObject soDesc,
+            SerializedProperty layerElem,
+            Component desc,
+            bool isRealBuild,
+            out UnityEngine.Object subAssetContainer)
+        {
+            subAssetContainer = null;
+            if (origCtrl == null) return null;
+
+            if (!isRealBuild)
+            {
+                if (AssetDatabase.Contains(origCtrl))
+                {
+                    var memCopy = UnityEngine.Object.Instantiate(origCtrl);
+                    memCopy.name = origCtrl.name + "_RadialLiteSwap";
+                    layerElem.FindPropertyRelative("animatorController").objectReferenceValue = memCopy;
+                    soDesc.ApplyModifiedPropertiesWithoutUndo();
+                    return memCopy;
+                }
+                return origCtrl;
+            }
+
+            string origPath = AssetDatabase.GetAssetPath(origCtrl);
+            if (IsDisposableBuildController(origCtrl))
+            {
+                subAssetContainer = AssetDatabase.LoadMainAssetAtPath(origPath);
+                return origCtrl;
+            }
+
+            if (!string.IsNullOrEmpty(origPath) && AssetDatabase.Contains(origCtrl))
+            {
+                EnsureBuildTempFolder();
+                string tempPath = AssetDatabase.GenerateUniqueAssetPath($"{BuildTempFolder}/RadialFxSwap_{Guid.NewGuid():N}.controller");
+                if (AssetDatabase.CopyAsset(origPath, tempPath))
+                {
+                    var diskCopy = AssetDatabase.LoadAssetAtPath<AnimatorController>(tempPath);
+                    if (diskCopy != null)
+                    {
+                        s_buildTempPaths.Add(tempPath);
+                        layerElem.FindPropertyRelative("animatorController").objectReferenceValue = diskCopy;
+                        soDesc.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(desc);
+                        subAssetContainer = diskCopy;
+                        return diskCopy;
+                    }
+                }
+            }
+
+            EnsureBuildTempFolder();
+            string fallbackCtrlPath = AssetDatabase.GenerateUniqueAssetPath($"{BuildTempFolder}/RadialFxSwap_{Guid.NewGuid():N}.controller");
+            var clonedFallback = UnityEngine.Object.Instantiate(origCtrl);
+            clonedFallback.name = origCtrl.name + "_RadialLiteSwap";
+            AssetDatabase.CreateAsset(clonedFallback, fallbackCtrlPath);
+            s_buildTempPaths.Add(fallbackCtrlPath);
+            layerElem.FindPropertyRelative("animatorController").objectReferenceValue = clonedFallback;
+            soDesc.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(desc);
+            subAssetContainer = clonedFallback;
+            return clonedFallback;
+        }
+
+        private static void PersistBuildSubAssets(
+            IEnumerable<UnityEngine.Object> objs,
+            AnimatorController workingCtrl,
+            ref UnityEngine.Object container)
+        {
+            if (objs == null) return;
+            bool dirty = false;
+            try
+            {
+                AssetDatabase.StartAssetEditing();
+                foreach (var obj in objs)
+                {
+                    if (obj == null || EditorUtility.IsPersistent(obj)) continue;
+
+                    if (container != null && EditorUtility.IsPersistent(container))
+                    {
+                        try
+                        {
+                            AssetDatabase.AddObjectToAsset(obj, container);
+                            EditorUtility.SetDirty(obj);
+                            dirty = true;
+                            continue;
+                        }
+                        catch { }
+                    }
+
+                    EnsureBuildTempFolder();
+                    string fallbackAssetPath = AssetDatabase.GenerateUniqueAssetPath($"{BuildTempFolder}/RadialSwapAssets_{Guid.NewGuid():N}.asset");
+                    AssetDatabase.CreateAsset(obj, fallbackAssetPath);
+                    s_buildTempPaths.Add(fallbackAssetPath);
+                    container = obj;
+                    dirty = true;
+                }
+            }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();
+            }
+
+            if (dirty)
+            {
+                if (workingCtrl != null) EditorUtility.SetDirty(workingCtrl);
+                if (container != null) EditorUtility.SetDirty(container);
+                AssetDatabase.SaveAssets();
+            }
+        }
+
         public bool OnPreprocessAvatar(GameObject avatarGameObject)
         {
             if (avatarGameObject == null) return true;
+            bool isRealBuild = !EditorApplication.isPlayingOrWillChangePlaymode;
+            if (isRealBuild)
+                CleanupBuildTempAssets();
+
             try
             {
                 var refBySlot = new Dictionary<string, (Renderer r, Material refMat)>(StringComparer.Ordinal);
@@ -1921,7 +2077,9 @@ namespace VrcRadialMenuStudio
                     for (int i = 0; i < r.sharedMaterials.Length; i++)
                     {
                         var m = r.sharedMaterials[i];
-                        if (m != null && m.name.EndsWith("_RadialLiteDissolve", StringComparison.Ordinal))
+                        if (m != null &&
+                            (m.name.EndsWith("_RadialLiteDissolve", StringComparison.Ordinal) ||
+                             m.name.EndsWith("_RLD", StringComparison.Ordinal)))
                         {
                             if (!VrcRadialDissolveBridge.IsPoiyomiLockedMaterial(m) &&
                                 VrcRadialDissolveBridge.HasRenamedAnimatedProperties(m))
@@ -1948,12 +2106,9 @@ namespace VrcRadialMenuStudio
                 if (layersProp == null || !layersProp.isArray) return true;
 
                 var matCache = new Dictionary<string, Material>(StringComparer.Ordinal);
-                var clipCache = new Dictionary<AnimationClip, AnimationClip>();
-                var fxSwappedSlots = new HashSet<string>(StringComparer.Ordinal);
-                var renamedAnimatedDissolveSlots = new Dictionary<string, Material>(StringComparer.Ordinal);
                 var renamedPropsCache = new Dictionary<int, List<string>>();
-                int injectedCount = 0;
-                int preservedRenamedCount = 0;
+                int totalInjectedCount = 0;
+                int totalPreservedRenamedCount = 0;
 
                 for (int i = 0; i < layersProp.arraySize; i++)
                 {
@@ -1963,18 +2118,15 @@ namespace VrcRadialMenuStudio
                     var origCtrl = elem.FindPropertyRelative("animatorController")?.objectReferenceValue as AnimatorController;
                     if (origCtrl == null || origCtrl.layers == null) continue;
 
-                    AnimatorController ctrl = origCtrl;
-                    if (AssetDatabase.Contains(origCtrl))
-                    {
-                        ctrl = UnityEngine.Object.Instantiate(origCtrl);
-                        ctrl.name = origCtrl.name + "_RadialLiteSwap";
-                        elem.FindPropertyRelative("animatorController").objectReferenceValue = ctrl;
-                        soDesc.ApplyModifiedPropertiesWithoutUndo();
-                    }
+                    var clipCache = new Dictionary<AnimationClip, AnimationClip>();
+                    var fxSwappedSlots = new HashSet<string>(StringComparer.Ordinal);
+                    var renamedAnimatedDissolveSlots = new Dictionary<string, Material>(StringComparer.Ordinal);
+                    int injectedCount = 0;
+                    int preservedRenamedCount = 0;
 
-                    var animatedFloatPropsByPath = CollectAnimatedMaterialFloatPropsByPath(ctrl);
+                    var animatedFloatPropsByPath = CollectAnimatedMaterialFloatPropsByPath(origCtrl);
 
-                    foreach (var layer in ctrl.layers)
+                    foreach (var layer in origCtrl.layers)
                     {
                         if (layer?.stateMachine == null) continue;
                         InjectStateMachineSwaps(
@@ -1993,7 +2145,7 @@ namespace VrcRadialMenuStudio
 
                     if (fxSwappedSlots.Count > 0 || renamedAnimatedDissolveSlots.Count > 0)
                     {
-                        foreach (var layer in ctrl.layers)
+                        foreach (var layer in origCtrl.layers)
                         {
                             if (layer?.stateMachine == null) continue;
                             PatchLiteDissolveStateMachineClips(
@@ -2004,13 +2156,43 @@ namespace VrcRadialMenuStudio
                                 clipCache);
                         }
                     }
+
+                    bool hasAnyClipReplacement = clipCache.Any(kv => kv.Key != null && kv.Value != null && kv.Key != kv.Value);
+                    if (!hasAnyClipReplacement)
+                        continue;
+
+                    AnimatorController workingCtrl = PrepareWritableController(origCtrl, soDesc, elem, desc, isRealBuild, out UnityEngine.Object subAssetContainer);
+                    if (workingCtrl == null)
+                        continue;
+
+                    if (isRealBuild)
+                    {
+                        var toPersist = new List<UnityEngine.Object>();
+                        toPersist.AddRange(matCache.Values);
+                        foreach (var kv in clipCache)
+                        {
+                            if (kv.Key != null && kv.Value != null && kv.Key != kv.Value)
+                                toPersist.Add(kv.Value);
+                        }
+                        PersistBuildSubAssets(toPersist, workingCtrl, ref subAssetContainer);
+                    }
+
+                    ReplaceClipsInController(workingCtrl, clipCache, isRealBuild);
+                    if (isRealBuild)
+                    {
+                        EditorUtility.SetDirty(workingCtrl);
+                        AssetDatabase.SaveAssets();
+                    }
+
+                    totalInjectedCount += injectedCount;
+                    totalPreservedRenamedCount += preservedRenamedCount;
                 }
 
-                if (injectedCount > 0 || preservedRenamedCount > 0)
+                if (totalInjectedCount > 0 || totalPreservedRenamedCount > 0)
                     RadialLoc.Log(
-                        $"Non-destructively injected Lite Dissolve into {injectedCount} native FX Material Swap(s) (preserved {preservedRenamedCount} Animated-Renamed slot(s)).",
-                        $"Неразрушающе встроен Lite Dissolve в {injectedCount} родных Material Swap в FX (защищено слотов Animated-Renamed: {preservedRenamedCount}).",
-                        $"ネイティブ FX のマテリアル切替 {injectedCount} 件に Lite ディゾルブを注入しました（Animated-Renamed 保護: {preservedRenamedCount} 件）。");
+                        $"Non-destructively injected Lite Dissolve into {totalInjectedCount} native FX Material Swap(s) (preserved {totalPreservedRenamedCount} Animated-Renamed slot(s)).",
+                        $"Неразрушающе встроен Lite Dissolve в {totalInjectedCount} родных Material Swap в FX (защищено слотов Animated-Renamed: {totalPreservedRenamedCount}).",
+                        $"ネイティブ FX のマテリアル切替 {totalInjectedCount} 件に Lite ディゾルブを注入しました（Animated-Renamed 保護: {totalPreservedRenamedCount} 件）。");
             }
             catch (Exception ex)
             {
@@ -2020,6 +2202,89 @@ namespace VrcRadialMenuStudio
                     $"Lite ディゾルブ前処理の注記: {ex.Message}");
             }
             return true;
+        }
+
+        private static void ReplaceClipsInController(
+            AnimatorController ctrl,
+            Dictionary<AnimationClip, AnimationClip> map,
+            bool isRealBuild)
+        {
+            if (ctrl == null || ctrl.layers == null || map == null || map.Count == 0) return;
+            var btCache = new Dictionary<BlendTree, BlendTree>();
+            foreach (var layer in ctrl.layers)
+            {
+                if (layer?.stateMachine != null)
+                    ReplaceClipsInStateMachine(layer.stateMachine, map, isRealBuild, btCache);
+            }
+        }
+
+        private static void ReplaceClipsInStateMachine(
+            AnimatorStateMachine sm,
+            Dictionary<AnimationClip, AnimationClip> map,
+            bool isRealBuild,
+            Dictionary<BlendTree, BlendTree> btCache)
+        {
+            if (sm == null) return;
+            if (sm.states != null)
+            {
+                foreach (var childState in sm.states)
+                {
+                    var st = childState.state;
+                    if (st == null || st.motion == null) continue;
+                    st.motion = ReplaceMotionRecursive(st.motion, map, isRealBuild, btCache);
+                }
+            }
+            if (sm.stateMachines != null)
+            {
+                foreach (var sub in sm.stateMachines)
+                {
+                    if (sub.stateMachine != null)
+                        ReplaceClipsInStateMachine(sub.stateMachine, map, isRealBuild, btCache);
+                }
+            }
+        }
+
+        private static Motion ReplaceMotionRecursive(
+            Motion motion,
+            Dictionary<AnimationClip, AnimationClip> map,
+            bool isRealBuild,
+            Dictionary<BlendTree, BlendTree> btCache)
+        {
+            if (motion is AnimationClip ac)
+                return map.TryGetValue(ac, out var rep) && rep != null ? rep : ac;
+
+            if (motion is BlendTree bt && bt.children != null)
+            {
+                var origChildren = bt.children;
+                bool anyChildChanged = false;
+                var newChildren = new ChildMotion[origChildren.Length];
+                for (int i = 0; i < origChildren.Length; i++)
+                {
+                    newChildren[i] = origChildren[i];
+                    var repMotion = ReplaceMotionRecursive(origChildren[i].motion, map, isRealBuild, btCache);
+                    if (repMotion != origChildren[i].motion)
+                    {
+                        newChildren[i].motion = repMotion;
+                        anyChildChanged = true;
+                    }
+                }
+                if (!anyChildChanged) return bt;
+
+                BlendTree targetBt = bt;
+                if (!isRealBuild && AssetDatabase.Contains(bt))
+                {
+                    if (!btCache.TryGetValue(bt, out targetBt) || targetBt == null)
+                    {
+                        targetBt = UnityEngine.Object.Instantiate(bt);
+                        targetBt.name = bt.name + "_RadialLiteSwap";
+                        btCache[bt] = targetBt;
+                    }
+                }
+                targetBt.children = newChildren;
+                return targetBt;
+            }
+
+            return motion;
         }
 
         private static Dictionary<string, HashSet<string>> CollectAnimatedMaterialFloatPropsByPath(AnimatorController fxCtrl)
@@ -2099,7 +2364,7 @@ namespace VrcRadialMenuStudio
                 foreach (var cs in sm.states)
                 {
                     if (cs.state == null || cs.state.motion == null) continue;
-                    cs.state.motion = ProcessMotion(
+                    ProcessMotion(
                         cs.state.motion,
                         refBySlot,
                         multiMaterialPaths,
@@ -2185,6 +2450,7 @@ namespace VrcRadialMenuStudio
                         var swapMat = keys[k].value as Material;
                         if (swapMat == null ||
                             swapMat.name.EndsWith("_RadialLiteDissolve", StringComparison.Ordinal) ||
+                            swapMat.name.EndsWith("_RLD", StringComparison.Ordinal) ||
                             swapMat.name.EndsWith("_CutoutAnim", StringComparison.Ordinal))
                             continue;
 
@@ -2229,10 +2495,9 @@ namespace VrcRadialMenuStudio
             else if (motion is BlendTree bt && bt.children != null)
             {
                 var ch = bt.children;
-                bool changed = false;
                 for (int i = 0; i < ch.Length; i++)
                 {
-                    var nextM = ProcessMotion(
+                    ProcessMotion(
                         ch[i].motion,
                         refBySlot,
                         multiMaterialPaths,
@@ -2244,9 +2509,7 @@ namespace VrcRadialMenuStudio
                         renamedAnimatedDissolveSlots,
                         ref injectedCount,
                         ref preservedRenamedCount);
-                    if (nextM != ch[i].motion) { ch[i].motion = nextM; changed = true; }
                 }
-                if (changed) bt.children = ch;
             }
             return motion;
         }
@@ -2264,7 +2527,7 @@ namespace VrcRadialMenuStudio
                 foreach (var cs in sm.states)
                 {
                     if (cs.state == null || cs.state.motion == null) continue;
-                    cs.state.motion = PatchLiteDissolveMotion(
+                    PatchLiteDissolveMotion(
                         cs.state.motion,
                         avatarRoot,
                         fxSwappedSlots,
@@ -2400,18 +2663,15 @@ namespace VrcRadialMenuStudio
             else if (motion is BlendTree bt && bt.children != null)
             {
                 var ch = bt.children;
-                bool changed = false;
                 for (int i = 0; i < ch.Length; i++)
                 {
-                    var nextM = PatchLiteDissolveMotion(
+                    PatchLiteDissolveMotion(
                         ch[i].motion,
                         avatarRoot,
                         fxSwappedSlots,
                         renamedAnimatedDissolveSlots,
                         clipCache);
-                    if (nextM != ch[i].motion) { ch[i].motion = nextM; changed = true; }
                 }
-                if (changed) bt.children = ch;
             }
             return motion;
         }
@@ -2615,6 +2875,16 @@ namespace VrcRadialMenuStudio
         {
             if (from != null && to != null && from.HasProperty(prop) && to.HasProperty(prop))
                 to.SetColor(prop, from.GetColor(prop));
+        }
+    }
+
+    public class VrcRadialLiteDissolvePostprocessHook : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPostprocessAvatarCallback
+    {
+        public int callbackOrder => 2050;
+
+        public void OnPostprocessAvatar()
+        {
+            VrcRadialLiteDissolvePreprocessHook.CleanupBuildTempAssets();
         }
     }
 }

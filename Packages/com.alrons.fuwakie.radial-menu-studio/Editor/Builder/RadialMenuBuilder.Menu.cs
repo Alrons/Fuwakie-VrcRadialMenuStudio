@@ -197,6 +197,78 @@ namespace VrcRadialMenuStudio
             EditorUtility.SetDirty(menuAsset);
         }
 
+        private static void SetParamBitWidthAndFlags(
+            SerializedProperty el,
+            int valueTypeInt,
+            int existingBitWidth = 0,
+            bool useCustomLerp = false,
+            float customLerp = 0f,
+            bool flippedRep = false)
+        {
+            if (el == null) return;
+            int targetBitWidth = valueTypeInt == 2
+                ? 1
+                : ((existingBitWidth >= 2 && existingBitWidth <= 8) ? existingBitWidth : 8);
+
+            var bwProp = el.FindPropertyRelative("bitWidth");
+            if (bwProp != null) bwProp.intValue = targetBitWidth;
+            var uclProp = el.FindPropertyRelative("useCustomLerpDuration");
+            if (uclProp != null) uclProp.boolValue = useCustomLerp;
+            var cldProp = el.FindPropertyRelative("customLerpDuration");
+            if (cldProp != null) cldProp.floatValue = customLerp;
+            var flipProp = el.FindPropertyRelative("flippedRepresentation");
+            if (flipProp != null) flipProp.boolValue = flippedRep;
+        }
+
+        public static bool SanitizeAvatarExpressionParametersBitWidth(GameObject avatarRoot, bool saveAssetIfChanged = true)
+        {
+            if (avatarRoot == null) return false;
+            Component desc = null;
+            foreach (var c in avatarRoot.GetComponents<Component>())
+            {
+                if (c != null && c.GetType().Name == "VRCAvatarDescriptor") { desc = c; break; }
+            }
+            if (desc == null) return false;
+
+            var soDesc = new SerializedObject(desc);
+            var expProp = soDesc.FindProperty("expressionParameters");
+            var paramsAsset = expProp?.objectReferenceValue as ScriptableObject;
+            if (paramsAsset == null) return false;
+
+            var so = new SerializedObject(paramsAsset);
+            var list = so.FindProperty("parameters");
+            if (list == null || !list.isArray) return false;
+
+            bool anyChanged = false;
+            for (int i = 0; i < list.arraySize; i++)
+            {
+                var el = list.GetArrayElementAtIndex(i);
+                string pName = el.FindPropertyRelative("name")?.stringValue;
+                if (string.IsNullOrEmpty(pName)) continue;
+
+                var vtProp = el.FindPropertyRelative("valueType");
+                var bwProp = el.FindPropertyRelative("bitWidth");
+                if (vtProp == null || bwProp == null) continue;
+
+                int vtInt = vtProp.intValue;
+                int expectedBw = vtInt == 2 ? 1 : ((bwProp.intValue >= 2 && bwProp.intValue <= 8) ? bwProp.intValue : 8);
+                if (bwProp.intValue != expectedBw)
+                {
+                    bwProp.intValue = expectedBw;
+                    anyChanged = true;
+                }
+            }
+
+            if (anyChanged)
+            {
+                so.ApplyModifiedPropertiesWithoutUndo();
+                EditorUtility.SetDirty(paramsAsset);
+                if (saveAssetIfChanged && EditorUtility.IsPersistent(paramsAsset))
+                    AssetDatabase.SaveAssets();
+            }
+            return anyChanged;
+        }
+
         private static ScriptableObject BuildVrcParamsAsset(string path, List<(string name, string type, float defVal)> paramDefs)
         {
             Type paramsType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters") ?? FindType("VRCExpressionParameters");
@@ -219,10 +291,10 @@ namespace VrcRadialMenuStudio
                     list.InsertArrayElementAtIndex(i);
                     var el = list.GetArrayElementAtIndex(i);
                     el.FindPropertyRelative("name").stringValue = paramDefs[i].name;
+                    int idx = paramDefs[i].type == "Int" ? 0 : (paramDefs[i].type == "Float" ? 1 : 2);
                     var vt = el.FindPropertyRelative("valueType");
                     if (vt != null)
                     {
-                        int idx = paramDefs[i].type == "Int" ? 0 : (paramDefs[i].type == "Float" ? 1 : 2);
                         if (vt.propertyType == SerializedPropertyType.Enum && vt.enumNames != null)
                         {
                             int found = Array.IndexOf(vt.enumNames, paramDefs[i].type);
@@ -234,6 +306,7 @@ namespace VrcRadialMenuStudio
                     el.FindPropertyRelative("defaultValue").floatValue = paramDefs[i].defVal;
                     var synced = el.FindPropertyRelative("networkSynced");
                     if (synced != null) synced.boolValue = true;
+                    SetParamBitWidthAndFlags(el, idx);
                 }
             }
             so.ApplyModifiedPropertiesWithoutUndo();
@@ -297,7 +370,7 @@ namespace VrcRadialMenuStudio
                 (paramDefs ?? new List<(string name, string type, float defVal)>()).Select(d => d.name),
                 StringComparer.Ordinal);
 
-            var nativeEntries = new List<(string name, int vtInt, float defVal, bool saved, bool synced)>();
+            var nativeEntries = new List<(string name, int vtInt, float defVal, bool saved, bool synced, int bitWidth, bool useCustomLerp, float customLerp, bool flippedRep)>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
 
             var soIso = new SerializedObject(isoAsset);
@@ -316,7 +389,11 @@ namespace VrcRadialMenuStudio
                     float dv = el.FindPropertyRelative("defaultValue")?.floatValue ?? 0f;
                     bool sv = el.FindPropertyRelative("saved")?.boolValue ?? true;
                     bool ns = el.FindPropertyRelative("networkSynced")?.boolValue ?? true;
-                    nativeEntries.Add((pName, vtInt, dv, sv, ns));
+                    int bw = el.FindPropertyRelative("bitWidth")?.intValue ?? 0;
+                    bool ucl = el.FindPropertyRelative("useCustomLerpDuration")?.boolValue ?? false;
+                    float cld = el.FindPropertyRelative("customLerpDuration")?.floatValue ?? 0f;
+                    bool fr = el.FindPropertyRelative("flippedRepresentation")?.boolValue ?? false;
+                    nativeEntries.Add((pName, vtInt, dv, sv, ns, bw, ucl, cld, fr));
                 }
 
                 list.ClearArray();
@@ -332,6 +409,7 @@ namespace VrcRadialMenuStudio
                     el.FindPropertyRelative("saved").boolValue = ne.saved;
                     var synced = el.FindPropertyRelative("networkSynced");
                     if (synced != null) synced.boolValue = ne.synced;
+                    SetParamBitWidthAndFlags(el, ne.vtInt, ne.bitWidth, ne.useCustomLerp, ne.customLerp, ne.flippedRep);
                 }
 
                 if (paramDefs != null)
@@ -342,10 +420,10 @@ namespace VrcRadialMenuStudio
                         list.InsertArrayElementAtIndex(writeIdx);
                         var el = list.GetArrayElementAtIndex(writeIdx++);
                         el.FindPropertyRelative("name").stringValue = pd.name;
+                        int idx = pd.type == "Int" ? 0 : (pd.type == "Float" ? 1 : 2);
                         var vt = el.FindPropertyRelative("valueType");
                         if (vt != null)
                         {
-                            int idx = pd.type == "Int" ? 0 : (pd.type == "Float" ? 1 : 2);
                             if (vt.propertyType == SerializedPropertyType.Enum && vt.enumNames != null)
                             {
                                 int found = Array.IndexOf(vt.enumNames, pd.type);
@@ -357,6 +435,7 @@ namespace VrcRadialMenuStudio
                         el.FindPropertyRelative("defaultValue").floatValue = pd.defVal;
                         var synced = el.FindPropertyRelative("networkSynced");
                         if (synced != null) synced.boolValue = true;
+                        SetParamBitWidthAndFlags(el, idx);
                     }
                 }
             }

@@ -29,11 +29,30 @@ namespace VrcRadialMenuStudio
         public static void SanitizeAllInstallersInScene()
         {
             if (Application.isPlaying) return;
+            bool allowSave = !EditorApplication.isPlayingOrWillChangePlaymode;
             foreach (var go in UnityEngine.Object.FindObjectsOfType<GameObject>(true))
             {
                 if (go == null || go.name != "VrcRadialStudio_Installer" || go.transform.parent == null) continue;
                 VrcRadialMenuBuilder.RepairOrCleanVrcFuryInstaller(go);
+                VrcRadialMenuBuilder.SanitizeAvatarExpressionParametersBitWidth(go.transform.parent.gameObject, allowSave);
             }
+        }
+    }
+
+    public class VrcRadialExpressionParamsPreprocessHook : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback
+    {
+        public int callbackOrder => -11500;
+
+        public bool OnPreprocessAvatar(GameObject avatarGameObject)
+        {
+            if (avatarGameObject == null) return true;
+            try
+            {
+                bool isRealBuild = !EditorApplication.isPlayingOrWillChangePlaymode;
+                VrcRadialMenuBuilder.SanitizeAvatarExpressionParametersBitWidth(avatarGameObject, isRealBuild);
+            }
+            catch { }
+            return true;
         }
     }
 
