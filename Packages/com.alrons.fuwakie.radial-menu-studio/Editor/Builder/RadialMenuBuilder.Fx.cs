@@ -756,6 +756,7 @@ namespace VrcRadialMenuStudio
                     {
                         var tSibStart = stInitOn.AddTransition(stDissOff);
                         tSibStart.hasExitTime = false; tSibStart.duration = 0f;
+                        tSibStart.AddCondition(AnimatorConditionMode.Equals, 0, intParamName);
                         AddParamActiveCondition(tSibStart, sib.paramName, sib.paramType);
 
                         var tSibInt = stDissOn.AddTransition(stDissOff);
@@ -791,9 +792,9 @@ namespace VrcRadialMenuStudio
 
                 foreach (var e in entries)
                 {
-                    var idleK = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_VfxIdle_{e.val}.anim",
-                        new AnimationClip { name = $"{prefix}_{intParamName}_VfxIdle_{e.val}", frameRate = 60f });
-                    WritePoolBlendShapeCurves(idleK, avatarRoot, e.bsRules, allBs, 0.02f);
+                    var rawIdleK = new AnimationClip { name = $"{prefix}_{intParamName}_VfxIdle_{e.val}", frameRate = 60f };
+                    WritePoolBlendShapeCurves(rawIdleK, avatarRoot, e.bsRules, allBs, 0.02f);
+                    var idleK = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_VfxIdle_{e.val}.anim", rawIdleK);
 
                     var playK = new AnimationClip { name = $"{prefix}_{intParamName}_VfxPlay_{e.val}", frameRate = 60f };
                     var pkSettings = AnimationUtility.GetAnimationClipSettings(playK);
@@ -1087,6 +1088,7 @@ namespace VrcRadialMenuStudio
                     AddParamActiveCondition(tIntOff, sib.paramName, sib.paramType);
 
                     var tStartOff = stInitOn.AddTransition(stDissOff); tStartOff.hasExitTime = false; tStartOff.duration = 0f;
+                    AddParamInactiveCondition(tStartOff, paramName, pType);
                     AddParamActiveCondition(tStartOff, sib.paramName, sib.paramType);
                 }
             }

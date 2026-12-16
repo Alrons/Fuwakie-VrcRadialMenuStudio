@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.8] - 2026-12-16
+### Fixed
+- **Eliminated infinite dissolve loop & dual active buttons on `Default` fallback items:** Fixed one-way `Hide while active` from a standard toggle onto a `Default` fallback outfit so enabling the new outfit properly turns off the `Default` parameter (instead of keeping both buttons active), and added missing inactive-state guards on fallback `Init_ON -> Dissolve_OFF` transitions so a `Default` outfit can never loop `Init_ON <-> Dissolve_OFF <-> Init_OFF <-> Dissolve_ON` indefinitely.
+- **Delayed `VRCPhysBone` activation until after dissolve finishes:** Incoming outfits now keep their `VRCPhysBone` components cleanly paused in rest pose during the dissolve-in animation and smoothly activate them right after the clothing finishes appearing (while outgoing outfits maintain natural physics until fade-out completes).
+
 ## [1.2.7] - 2026-12-16
 ### Fixed
 - **Complete EN / RU / JP localization across dropdowns, popups, and detached windows:** Fixed the hardcoded Russian `[Вся папка: ...]` entry in the Hide-while-active folder picker so it properly displays in English (`[All in folder: ...]`), Russian (`[Вся папка: ...]`), and Japanese (`[フォルダ全体: ...]`), localized remaining untranslated labels (`(None)`, `Find`, `ON/OFF Clip`, BlendShape search popup hints, and Japanese delete confirmation), and synchronized live repaint + tab titles across Inspector, detached Studio, Menu Tree, and Slot Editor windows when switching `EN / RU / JP`.

@@ -907,9 +907,10 @@ namespace VrcRadialMenuStudio
                 {
                     var b = newItems[j].node;
                     var pb = newItems[j].parentFolder;
-                    bool aStandaloneOutfit = outfitFolderFloatNodes.Contains(a);
-                    bool bStandaloneOutfit = outfitFolderFloatNodes.Contains(b);
-                    if (!a.HasMaterialVariants && !b.HasMaterialVariants && !aStandaloneOutfit && !bStandaloneOutfit) continue;
+                    bool samePool = pooledNodes.Contains(a) && pooledNodes.Contains(b) &&
+                                    !string.IsNullOrEmpty(a.outfitGroupParamName) &&
+                                    string.Equals(a.outfitGroupParamName, b.outfitGroupParamName, StringComparison.Ordinal);
+                    if (samePool) continue;
                     if (NodeEnablesOther(a, b) || NodeEnablesOther(b, a)) continue;
 
                     bool sameOutfits = pa != null && pa == pb && pa.folderMode == RadialFolderMode.Outfits;

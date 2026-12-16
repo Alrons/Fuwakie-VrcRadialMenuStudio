@@ -1349,6 +1349,8 @@ namespace VrcRadialMenuStudio
                         }
                     }
 
+                    BindDelayedPhysBoneCurves(clip, avatarRoot, go, isStatic: true, turnOnOrVisible: effVis, dur: 0.02f);
+
                     foreach (var r in go.GetComponentsInChildren<Renderer>(true))
                     {
                         if (r == null || r.sharedMaterials == null) continue;
@@ -1514,6 +1516,44 @@ namespace VrcRadialMenuStudio
             return clip;
         }
 
+        private static void BindDelayedPhysBoneCurves(
+            AnimationClip clip,
+            GameObject avatarRoot,
+            GameObject go,
+            bool isStatic,
+            bool turnOnOrVisible,
+            float dur)
+        {
+            if (clip == null || avatarRoot == null || go == null) return;
+            var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb == null || !mb.enabled) continue;
+                string tn = mb.GetType().Name;
+                if (tn.IndexOf("VRCPhysBone", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (tn.IndexOf("Collider", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+
+                string pbPath = AnimationUtility.CalculateTransformPath(mb.transform, avatarRoot.transform);
+                if (string.IsNullOrEmpty(pbPath) || !seenPaths.Add(pbPath)) continue;
+
+                AnimationCurve curve;
+                if (isStatic)
+                {
+                    float v = turnOnOrVisible ? 1f : 0f;
+                    curve = new AnimationCurve(new Keyframe(0f, v), new Keyframe(dur, v));
+                }
+                else
+                {
+                    float holdEnd = Mathf.Max(0.01f, dur - 0.02f);
+                    curve = turnOnOrVisible
+                        ? BuildSteppedFloatCurve((0f, 0f), (holdEnd, 0f), (dur, 1f))
+                        : BuildSteppedFloatCurve((0f, 1f), (holdEnd, 1f), (dur, 0f));
+                }
+
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(pbPath, mb.GetType(), "m_Enabled"), curve);
+            }
+        }
+
         private static void BindObjectDissolveCurves(
             AnimationClip clip,
             GameObject avatarRoot,
@@ -1556,6 +1596,8 @@ namespace VrcRadialMenuStudio
                     }
                 }
             }
+
+            BindDelayedPhysBoneCurves(clip, avatarRoot, go, isStatic: false, turnOnOrVisible: turnOn, dur: dur);
 
             float EvalCrossTime(float minY, float maxY)
             {
