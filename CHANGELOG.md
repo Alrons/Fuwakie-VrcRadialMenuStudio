@@ -2,6 +2,10 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.7] - 2026-12-16
+### Fixed
+- **Complete EN / RU / JP localization across dropdowns, popups, and detached windows:** Fixed the hardcoded Russian `[Вся папка: ...]` entry in the Hide-while-active folder picker so it properly displays in English (`[All in folder: ...]`), Russian (`[Вся папка: ...]`), and Japanese (`[フォルダ全体: ...]`), localized remaining untranslated labels (`(None)`, `Find`, `ON/OFF Clip`, BlendShape search popup hints, and Japanese delete confirmation), and synchronized live repaint + tab titles across Inspector, detached Studio, Menu Tree, and Slot Editor windows when switching `EN / RU / JP`.
+
 ## [1.2.6] - 2026-12-16
 ### Fixed
 - **Eliminated NDMF Mip Streaming warning on `LiteDissolveNoise`:** Basic Dissolve Lite now generates its shared noise texture as a compressed `.png` with `Mip Streaming` enabled (and automatically enables `m_StreamingMipmaps` on any legacy `.asset` noise texture already referenced by existing materials).

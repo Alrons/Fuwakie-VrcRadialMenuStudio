@@ -69,7 +69,7 @@ namespace VrcRadialMenuStudio
             if (avatarParams.Count > 0 && GUILayout.Button("▾", GUILayout.Width(22)))
             {
                 var gm = new GenericMenu();
-                gm.AddItem(new GUIContent("(None)"), string.IsNullOrEmpty(curP), () =>
+                gm.AddItem(new GUIContent(L("(None)", "(Нет)", "(なし)")), string.IsNullOrEmpty(curP), () =>
                 {
                     if (isSubP) node.nativeSubParamName = string.Empty; else node.nativeParamName = string.Empty;
                 });
@@ -154,7 +154,7 @@ namespace VrcRadialMenuStudio
                         var ngo = activeNatives[i];
                         EditorGUILayout.BeginHorizontal();
                         GUILayout.Label($"• {ngo.name}", EditorStyles.miniLabel);
-                        if (GUILayout.Button("Ping", EditorStyles.miniButton, GUILayout.Width(44)))
+                        if (GUILayout.Button(L("Find", "Найти", "選択"), EditorStyles.miniButton, GUILayout.Width(50)))
                             EditorGUIUtility.PingObject(ngo);
                         GUI.backgroundColor = new Color(0.92f, 0.48f, 0.48f);
                         if (GUILayout.Button("×", EditorStyles.miniButton, GUILayout.Width(22)))
@@ -231,7 +231,7 @@ namespace VrcRadialMenuStudio
                         EditorGUILayout.BeginHorizontal();
                         string pTag = string.IsNullOrEmpty(pb.parameterName) ? pb.relation : $"{pb.relation} • {pb.parameterName}";
                         GUILayout.Label($"• {pb.physBoneObject.name} ({pTag})", EditorStyles.miniLabel);
-                        if (GUILayout.Button("Ping", EditorStyles.miniButton, GUILayout.Width(44)))
+                        if (GUILayout.Button(L("Find", "Найти", "選択"), EditorStyles.miniButton, GUILayout.Width(50)))
                             EditorGUIUtility.PingObject(pb.physBoneObject);
                         EditorGUILayout.EndHorizontal();
                     }
@@ -876,8 +876,8 @@ namespace VrcRadialMenuStudio
             else if (node.transitionMode == RadialTransitionMode.CustomClips && !isOutfitFolder)
             {
                 EditorGUILayout.Space(4);
-                node.customOnClip = (AnimationClip)EditorGUILayout.ObjectField("ON Clip", node.customOnClip, typeof(AnimationClip), false);
-                node.customOffClip = (AnimationClip)EditorGUILayout.ObjectField("OFF Clip", node.customOffClip, typeof(AnimationClip), false);
+                node.customOnClip = (AnimationClip)EditorGUILayout.ObjectField(L("ON Clip", "Клип ВКЛ", "ON クリップ"), node.customOnClip, typeof(AnimationClip), false);
+                node.customOffClip = (AnimationClip)EditorGUILayout.ObjectField(L("OFF Clip", "Клип ВЫКЛ", "OFF クリップ"), node.customOffClip, typeof(AnimationClip), false);
             }
 
             EditorGUILayout.EndVertical();
@@ -2171,7 +2171,7 @@ namespace VrcRadialMenuStudio
             if (!EditorUtility.DisplayDialog(L("Delete Control?", "Удалить пункт?", "削除しますか？"),
                     L($"Delete '{RadialRichTextUtility.StripRichText(node.title)}' permanently from '{node.nativeSourceMenuAsset.name}'?",
                       $"Удалить «{RadialRichTextUtility.StripRichText(node.title)}» из «{node.nativeSourceMenuAsset.name}»?",
-                      $"削除しますか？"),
+                      $"「{RadialRichTextUtility.StripRichText(node.title)}」を「{node.nativeSourceMenuAsset.name}」から完全に削除しますか？"),
                     L("Delete", "Удалить", "削除"), L("Cancel", "Отмена", "キャンセル")))
                 return;
 
@@ -2869,7 +2869,8 @@ namespace VrcRadialMenuStudio
                 if (c.IsFolder)
                 {
                     var cap = c;
-                    gm.AddItem(new GUIContent($"{path}/📁 [Вся папка: {cn}]"), has, () => { if (!curNode.hideWhileActiveMenuNodes.Contains(cap)) { curNode.hideWhileActiveMenuNodes.Add(cap); curNode.isSaved = false; } RepaintAllStudioViews(); });
+                    string allLabel = L($"[All in folder: {cn}]", $"[Вся папка: {cn}]", $"[フォルダ全体: {cn}]");
+                    gm.AddItem(new GUIContent($"{path}/📁 {allLabel}"), has, () => { if (!curNode.hideWhileActiveMenuNodes.Contains(cap)) { curNode.hideWhileActiveMenuNodes.Add(cap); curNode.isSaved = false; } RepaintAllStudioViews(); });
                     gm.AddSeparator($"{path}/");
                     PopulateHideMenu(gm, c, path, curNode, depth + 1);
                 }

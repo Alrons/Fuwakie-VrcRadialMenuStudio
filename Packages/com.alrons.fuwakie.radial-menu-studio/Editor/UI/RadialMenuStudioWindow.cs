@@ -674,7 +674,7 @@ namespace VrcRadialMenuStudio
 
             int lang = (int)RadialLoc.CurrentLang;
             int newLang = GUILayout.Toolbar(lang, new[] { "EN", "RU", "JP" }, EditorStyles.toolbarButton, GUILayout.Width(84));
-            if (newLang != lang) RadialLoc.CurrentLang = (RadialUiLanguage)newLang;
+            if (newLang != lang) { RadialLoc.CurrentLang = (RadialUiLanguage)newLang; RepaintAllStudioViews(); }
 
 
 
@@ -795,7 +795,11 @@ namespace VrcRadialMenuStudio
 
         public static void RepaintIfOpen()
         {
-            if (instance != null) instance.Repaint();
+            if (instance != null)
+            {
+                instance.titleContent = new GUIContent(RadialLoc.Pick("Menu Tree", "Дерево меню", "メニューツリー"));
+                instance.Repaint();
+            }
         }
 
         private void OnEnable() => instance = this;
@@ -829,7 +833,11 @@ namespace VrcRadialMenuStudio
 
         public static void RepaintIfOpen()
         {
-            if (instance != null) instance.Repaint();
+            if (instance != null)
+            {
+                instance.titleContent = new GUIContent(RadialLoc.Pick("Slot Editor", "Редактор слота", "スロット編集"));
+                instance.Repaint();
+            }
         }
 
         private void OnEnable() { instance = this; VrcRadialMenuStudioWindow.RepaintAllStudioViews(); }

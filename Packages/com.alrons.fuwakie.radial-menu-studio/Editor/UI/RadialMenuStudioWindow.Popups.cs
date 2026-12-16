@@ -58,7 +58,7 @@ namespace VrcRadialMenuStudio
 
             if (smr == null || smr.sharedMesh == null || smr.sharedMesh.blendShapeCount == 0)
             {
-                EditorGUILayout.HelpBox("No BlendShapes on selected SkinnedMeshRenderer.", MessageType.Info);
+                EditorGUILayout.HelpBox(RadialLoc.Pick("No BlendShapes on selected SkinnedMeshRenderer.", "На выбранном SkinnedMeshRenderer нет BlendShapes.", "選択した SkinnedMeshRenderer に BlendShape がありません。"), MessageType.Info);
                 EditorGUILayout.EndVertical();
                 return;
             }
@@ -95,7 +95,7 @@ namespace VrcRadialMenuStudio
                 GUI.backgroundColor = Color.white;
                 shown++;
             }
-            if (shown == 0) EditorGUILayout.LabelField("Nothing found...", EditorStyles.centeredGreyMiniLabel);
+            if (shown == 0) EditorGUILayout.LabelField(RadialLoc.Pick("Nothing found...", "Ничего не найдено...", "見つかりません..."), EditorStyles.centeredGreyMiniLabel);
             EditorGUILayout.EndScrollView();
             EditorGUILayout.EndVertical();
         }
