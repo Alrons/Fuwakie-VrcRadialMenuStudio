@@ -361,17 +361,9 @@ namespace VrcRadialMenuStudio
         private static Material ResolveSlotEntryMaterial(RadialMaterialSlotEntry e)
         {
             if (e == null) return null;
-            if (e.material != null) return e.material;
-            if (!string.IsNullOrEmpty(e.materialGuid))
-            {
-                string ap = AssetDatabase.GUIDToAssetPath(e.materialGuid);
-                if (!string.IsNullOrEmpty(ap))
-                {
-                    e.material = AssetDatabase.LoadAssetAtPath<Material>(ap);
-                    return e.material;
-                }
-            }
-            return null;
+            var resolved = VrcRadialMenuBuilder.ResolveValidMaterial(e.material, e.materialGuid);
+            e.material = resolved;
+            return resolved;
         }
 
         private static void CollectMaterialTexturePaths(Material mat, HashSet<string> outPaths)
@@ -1148,8 +1140,9 @@ namespace VrcRadialMenuStudio
                 var mats = r.sharedMaterials;
                 foreach (var entry in grp)
                 {
-                    if (entry.slotIndex >= 0 && entry.slotIndex < mats.Length && entry.material != null)
-                        mats[entry.slotIndex] = entry.material;
+                    Material resolvedMat = ResolveSlotEntryMaterial(entry);
+                    if (entry.slotIndex >= 0 && entry.slotIndex < mats.Length && resolvedMat != null)
+                        mats[entry.slotIndex] = resolvedMat;
                 }
                 r.sharedMaterials = mats;
             }

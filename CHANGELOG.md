@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.4] - 2026-12-16
+### Fixed
+- **Prevented `MissingReferenceException` on Material Variants after restarting Unity:** Material variant entries now persist strictly by asset GUID instead of writing session-ephemeral Unity `instanceID` references into project manifests, and runtime material lookups verify native object liveness/type before accessing shader properties.
+- **No false "Save / Cancel" prompt when reopening already-built avatars:** Opening an existing avatar after a package update no longer marks already-saved slots as unsaved; instead, outdated PhysBone/Animator setups are migrated cleanly only when launching a Gesture Manager test (`▶ Test (GM)`) on an affected avatar.
+
 ## [1.2.3] - 2026-12-16
 ### Fixed
 - **Clean rest-pose restoration for PhysBone accessories (`Reset When Disabled` & `Animator` culling):** Automatically enables `resetWhenDisabled` on managed non-posing `VRCPhysBone` components and sets child accessory `Animator` components to `AlwaysAnimate` during build, preventing gravity-compounded droop in Unity Editor / Gesture Manager when accessories are toggled or re-enabled.

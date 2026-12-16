@@ -134,7 +134,7 @@ namespace VrcRadialMenuStudio
         public string rendererPath = string.Empty;
         public string rendererTypeName = "SkinnedMeshRenderer"; // "SkinnedMeshRenderer" or "MeshRenderer"
         public int slotIndex = 0;
-        public Material material;
+        [NonSerialized] public Material material;
         public string materialGuid = string.Empty;
     }
 

@@ -2398,7 +2398,7 @@ namespace VrcRadialMenuStudio
         private void SaveAllUnsavedBeforePlay()
         {
             if (avatarRoot == null || EditorApplication.isPlaying || rootMenu == null) return;
-            if (HasUnsavedChangesRecursive(rootMenu))
+            if (HasUnsavedChangesRecursive(rootMenu) || VrcRadialMenuBuilder.NeedsSilentRevisionRebuildForPhysBones(avatarRoot, outputBaseFolder, rootMenu))
                 SaveAllUnsavedInCurrentFolder();
         }
 

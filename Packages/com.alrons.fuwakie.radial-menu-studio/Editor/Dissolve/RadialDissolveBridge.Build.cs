@@ -228,6 +228,7 @@ namespace VrcRadialMenuStudio
             RadialDissolvePresetSpec preset = null,
             List<Material> renamedAnimatedClones = null)
         {
+            src = VrcRadialMenuBuilder.ResolveValidMaterial(src, null);
             if (avatarRoot == null || r == null || src == null || src.shader == null || string.IsNullOrEmpty(liteMatFolder))
                 return src;
 

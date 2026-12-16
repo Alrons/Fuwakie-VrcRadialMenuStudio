@@ -176,6 +176,22 @@ namespace VrcRadialMenuStudio
             return list;
         }
 
+        internal static Material ResolveValidMaterial(Material candidate, string guid, bool ignoreCandidate = false)
+        {
+            if (!ignoreCandidate && candidate != null)
+            {
+                int id = candidate.GetInstanceID();
+                if (id != 0 && EditorUtility.InstanceIDToObject(id) is Material liveMat && liveMat != null)
+                    return liveMat;
+            }
+            if (!string.IsNullOrEmpty(guid))
+            {
+                var loaded = LoadAssetByGuid<Material>(guid);
+                if (loaded != null) return loaded;
+            }
+            return null;
+        }
+
         public static void CaptureBaseMaterialSnapshot(GameObject avatarRoot, RadialMenuNode node, bool forceRefresh = false)
         {
             if (avatarRoot == null || node == null || node.targetObjects == null) return;
@@ -197,8 +213,7 @@ namespace VrcRadialMenuStudio
                 foreach (var e in node.baseMaterialSnapshot)
                 {
                     if (e == null || string.IsNullOrEmpty(e.rendererPath)) continue;
-                    if (e.material == null && !string.IsNullOrEmpty(e.materialGuid))
-                        e.material = LoadAssetByGuid<Material>(e.materialGuid);
+                    e.material = ResolveValidMaterial(e.material, e.materialGuid);
                     existingByKey[$"{e.rendererPath}#{e.slotIndex}"] = e;
                 }
             }
@@ -240,8 +255,7 @@ namespace VrcRadialMenuStudio
             foreach (var e in node.baseMaterialSnapshot)
             {
                 if (e == null || string.IsNullOrEmpty(e.rendererPath)) continue;
-                if (e.material == null && !string.IsNullOrEmpty(e.materialGuid))
-                    e.material = LoadAssetByGuid<Material>(e.materialGuid);
+                e.material = ResolveValidMaterial(e.material, e.materialGuid);
                 if (!byPath.TryGetValue(e.rendererPath, out var list))
                 {
                     list = new List<RadialMaterialSlotEntry>();
@@ -531,7 +545,7 @@ namespace VrcRadialMenuStudio
                     foreach (var em in evMerged)
                     {
                         if (em == null || string.IsNullOrEmpty(em.rendererPath)) continue;
-                        evLookup[$"{em.rendererPath}#{em.slotIndex}"] = em.material != null ? em.material : LoadAssetByGuid<Material>(em.materialGuid);
+                        evLookup[$"{em.rendererPath}#{em.slotIndex}"] = ResolveValidMaterial(em.material, em.materialGuid);
                     }
 
                     bool allSameAsExisting = entries.Count > 0;
@@ -575,9 +589,7 @@ namespace VrcRadialMenuStudio
             foreach (var entry in entries)
             {
                 if (entry == null || string.IsNullOrEmpty(entry.rendererPath)) continue;
-                Material mat = entry.material;
-                if (mat == null && !string.IsNullOrEmpty(entry.materialGuid))
-                    mat = LoadAssetByGuid<Material>(entry.materialGuid);
+                Material mat = ResolveValidMaterial(entry.material, entry.materialGuid);
                 if (mat == null) continue;
 
                 Type rType = null;
@@ -615,7 +627,7 @@ namespace VrcRadialMenuStudio
                 foreach (var be in node.baseMaterialSnapshot)
                 {
                     if (be == null || string.IsNullOrEmpty(be.rendererPath)) continue;
-                    Material m = be.material != null ? be.material : LoadAssetByGuid<Material>(be.materialGuid);
+                    Material m = ResolveValidMaterial(be.material, be.materialGuid);
                     merged[$"{be.rendererPath}#{be.slotIndex}"] = new RadialMaterialSlotEntry
                     {
                         rendererPath = be.rendererPath,
@@ -631,7 +643,7 @@ namespace VrcRadialMenuStudio
                 foreach (var ve in variant.entries)
                 {
                     if (ve == null || string.IsNullOrEmpty(ve.rendererPath)) continue;
-                    Material m = ve.material != null ? ve.material : LoadAssetByGuid<Material>(ve.materialGuid);
+                    Material m = ResolveValidMaterial(ve.material, ve.materialGuid);
                     if (m == null) continue;
                     merged[$"{ve.rendererPath}#{ve.slotIndex}"] = new RadialMaterialSlotEntry
                     {
