@@ -385,12 +385,86 @@ namespace VrcRadialMenuStudio
             return AssetDatabase.LoadAssetAtPath<Material>(twinPath);
         }
 
+        private static Shader LoadCustomLilToonFurDissolveShader(string shaderName, string containerFileName)
+        {
+            Shader found = Shader.Find(shaderName);
+            if (found != null) return found;
+
+            string[] directPaths =
+            {
+                $"Assets/Fuwakie/FuwakieLiltoon/Shaders/FurDissolve/{containerFileName}",
+                $"Assets/FuwakieLiltoon/Shaders/FurDissolve/{containerFileName}"
+            };
+            foreach (string p in directPaths)
+            {
+                var s = AssetDatabase.LoadAssetAtPath<Shader>(p);
+                if (s != null) return s;
+            }
+
+            string stem = Path.GetFileNameWithoutExtension(containerFileName);
+            foreach (string guid in AssetDatabase.FindAssets(stem))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (string.IsNullOrEmpty(path) || !path.EndsWith(containerFileName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var s = AssetDatabase.LoadAssetAtPath<Shader>(path);
+                if (s != null) return s;
+            }
+            return null;
+        }
+
+        private static Shader TryFindCustomLilToonFurDissolveShader(string origShaderName, bool forceCutout)
+        {
+            string sn = origShaderName ?? string.Empty;
+            bool isFurOnly = sn.IndexOf("FurOnly", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isTwoPass = sn.IndexOf("TwoPass", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isCutout = forceCutout || sn.IndexOf("Cutout", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            string primaryName, primaryFile;
+            if (isFurOnly)
+            {
+                if (isTwoPass)
+                {
+                    primaryName = "Hidden/Fuwakie/lilToonFurOnlyTwoPassDissolve";
+                    primaryFile = "Fuwakie_lilToonFurOnlyTwoPassDissolve.lilcontainer";
+                }
+                else if (isCutout)
+                {
+                    primaryName = "Hidden/Fuwakie/lilToonFurOnlyCutoutDissolve";
+                    primaryFile = "Fuwakie_lilToonFurOnlyCutoutDissolve.lilcontainer";
+                }
+                else
+                {
+                    primaryName = "Hidden/Fuwakie/lilToonFurOnlyDissolve";
+                    primaryFile = "Fuwakie_lilToonFurOnlyDissolve.lilcontainer";
+                }
+            }
+            else if (isTwoPass)
+            {
+                primaryName = "Hidden/Fuwakie/lilToonFurTwoPassDissolve";
+                primaryFile = "Fuwakie_lilToonFurTwoPassDissolve.lilcontainer";
+            }
+            else if (isCutout)
+            {
+                primaryName = "Hidden/Fuwakie/lilToonFurCutoutDissolve";
+                primaryFile = "Fuwakie_lilToonFurCutoutDissolve.lilcontainer";
+            }
+            else
+            {
+                primaryName = "Hidden/Fuwakie/lilToonFurDissolve";
+                primaryFile = "Fuwakie_lilToonFurDissolve.lilcontainer";
+            }
+
+            return LoadCustomLilToonFurDissolveShader(primaryName, primaryFile)
+                ?? LoadCustomLilToonFurDissolveShader("Hidden/Fuwakie/lilToonFurCutoutDissolve", "Fuwakie_lilToonFurCutoutDissolve.lilcontainer")
+                ?? LoadCustomLilToonFurDissolveShader("Hidden/Fuwakie/lilToonFurTwoPassDissolve", "Fuwakie_lilToonFurTwoPassDissolve.lilcontainer")
+                ?? LoadCustomLilToonFurDissolveShader("Hidden/Fuwakie/lilToonFurDissolve", "Fuwakie_lilToonFurDissolve.lilcontainer");
+        }
+
         private static void ConfigureLilToonLiteMaterial(Material mat, Renderer r, GameObject avatarRoot, RadialDissolvePresetSpec preset, bool forceCutout = false, string liteMatFolder = null)
         {
             string sn = mat.shader != null ? mat.shader.name : string.Empty;
             bool isFur = sn.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool isFurOnly = sn.IndexOf("FurOnly", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool isTwoPass = sn.IndexOf("TwoPass", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isLite = sn.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isAlreadyTransparent = sn.IndexOf("Transparent", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isAlreadyCutout = sn.IndexOf("Cutout", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -403,19 +477,11 @@ namespace VrcRadialMenuStudio
 
             if (isFur)
             {
-                Shader furDissolve = isFurOnly
-                    ? (isTwoPass
-                        ? Shader.Find("Hidden/Fuwakie/lilToonFurOnlyTwoPassDissolve")
-                        : (forceCutout || isAlreadyCutout ? Shader.Find("Hidden/Fuwakie/lilToonFurOnlyCutoutDissolve") : Shader.Find("Hidden/Fuwakie/lilToonFurOnlyDissolve")))
-                    : (isTwoPass
-                        ? Shader.Find("Hidden/Fuwakie/lilToonFurTwoPassDissolve")
-                        : (forceCutout || isAlreadyCutout ? Shader.Find("Hidden/Fuwakie/lilToonFurCutoutDissolve") : Shader.Find("Hidden/Fuwakie/lilToonFurDissolve")));
-                furDissolve = furDissolve
-                    ?? Shader.Find("Hidden/Fuwakie/lilToonFurCutoutDissolve")
-                    ?? Shader.Find("Hidden/Fuwakie/lilToonFurTwoPassDissolve")
-                    ?? Shader.Find("Hidden/Fuwakie/lilToonFurDissolve");
+                Shader furDissolve = TryFindCustomLilToonFurDissolveShader(sn, forceCutout);
                 if (furDissolve != null)
                 {
+                    int savedQueue = mat.renderQueue;
+                    string savedRenderType = mat.GetTag("RenderType", false);
                     FlattenMaterialVariantIfNeeded(mat);
                     mat.shader = furDissolve;
                     if (forceCutout)
@@ -423,6 +489,11 @@ namespace VrcRadialMenuStudio
                         if (mat.HasProperty("_TransparentMode")) mat.SetFloat("_TransparentMode", 1f);
                         mat.SetOverrideTag("RenderType", "TransparentCutout");
                         if (mat.renderQueue < 2450) mat.renderQueue = 2450;
+                    }
+                    else
+                    {
+                        if (savedQueue > 0) mat.renderQueue = savedQueue;
+                        if (!string.IsNullOrEmpty(savedRenderType)) mat.SetOverrideTag("RenderType", savedRenderType);
                     }
                 }
                 else
@@ -1192,16 +1263,34 @@ namespace VrcRadialMenuStudio
                     bool effVis = (invertedObjects != null && invertedObjects.Contains(go)) ? !visible : visible;
                     float v = effVis ? 1f : 0f;
                     string goPath = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v)));
-                    foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+                    bool safeActive = VrcRadialMenuBuilder.IsSafeToToggleGameObjectActive(go);
+                    if (safeActive)
                     {
-                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
-                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v)));
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v)));
+                        foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+                        {
+                            string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, v), new Keyframe(0.02f, v)));
+                        }
+                    }
+                    else
+                    {
+                        if (!go.activeSelf)
+                            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(0.02f, 1f)));
+                        foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+                        {
+                            if (!repGo.activeSelf)
+                            {
+                                string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(0.02f, 1f)));
+                            }
+                        }
                     }
 
                     foreach (var r in go.GetComponentsInChildren<Renderer>(true))
                     {
                         if (r == null || r.sharedMaterials == null) continue;
+                        if (!VrcRadialMenuBuilder.IsValidVisualRenderer(r)) continue;
                         string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot.transform);
                         Type rType = r.GetType();
                         bool isNativeFxControlled = nativeFxEnabledPaths.Contains(rPath);
@@ -1378,14 +1467,32 @@ namespace VrcRadialMenuStudio
             bool preserveMaterialSwapSlots = false)
         {
             string goPath = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
-            var activeCurve = turnOn
-                ? new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(dur, 1f))
-                : BuildSteppedFloatCurve((0f, 1f), (Mathf.Max(0.01f, dur - 0.02f), 1f), (dur, 0f));
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), activeCurve);
-            foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+            bool safeActive = VrcRadialMenuBuilder.IsSafeToToggleGameObjectActive(go);
+            if (safeActive)
             {
-                string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
-                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), activeCurve);
+                var activeCurve = turnOn
+                    ? new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(dur, 1f))
+                    : BuildSteppedFloatCurve((0f, 1f), (Mathf.Max(0.01f, dur - 0.02f), 1f), (dur, 0f));
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), activeCurve);
+                foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+                {
+                    string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), activeCurve);
+                }
+            }
+            else
+            {
+                var stayActiveCurve = new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(dur, 1f));
+                if (!go.activeSelf)
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(goPath, typeof(GameObject), "m_IsActive"), stayActiveCurve);
+                foreach (var repGo in VrcRadialMenuBuilder.CollectReparentedMaChildObjects(go, avatarRoot))
+                {
+                    if (!repGo.activeSelf)
+                    {
+                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), stayActiveCurve);
+                    }
+                }
             }
 
             float EvalCrossTime(float minY, float maxY)

@@ -977,6 +977,91 @@ namespace VrcRadialMenuStudio
 
         // ==========================================================================================
         // ЕДИНАЯ ЛИНИЯ СМЕНЫ (ТОЧНЫЙ РАСЧЁТ МИРОВЫХ ГРАНИЦ ПО ВЕРШИНАМ ДЛЯ ВСЕХ ОБЪЕКТОВ ГРУППЫ!)
+        private static void MeasureDeepestChainLength(Transform tf, float accumulatedLen, Vector3 endpointLocal, out float maxLen, out Vector3 deepestTipWorld)
+        {
+            if (tf == null)
+            {
+                maxLen = accumulatedLen;
+                deepestTipWorld = Vector3.zero;
+                return;
+            }
+
+            if (tf.childCount == 0)
+            {
+                Vector3 endWorld = endpointLocal.sqrMagnitude > 1e-6f ? tf.TransformPoint(endpointLocal) : tf.position;
+                maxLen = accumulatedLen + Vector3.Distance(tf.position, endWorld);
+                deepestTipWorld = endWorld;
+                return;
+            }
+
+            maxLen = accumulatedLen;
+            deepestTipWorld = tf.position;
+            for (int i = 0; i < tf.childCount; i++)
+            {
+                Transform ch = tf.GetChild(i);
+                if (ch == null) continue;
+                float seg = Vector3.Distance(tf.position, ch.position);
+                MeasureDeepestChainLength(ch, accumulatedLen + seg, endpointLocal, out float chLen, out Vector3 chTip);
+                if (chLen > maxLen)
+                {
+                    maxLen = chLen;
+                    deepestTipWorld = chTip;
+                }
+            }
+        }
+
+        private static float EstimatePhysBoneGravityExtraDrop(GameObject go)
+        {
+            if (go == null) return 0f;
+            float maxDrop = 0f;
+            try
+            {
+                foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    if (mb == null) continue;
+                    string tn = mb.GetType().Name;
+                    bool isPb = tn.IndexOf("VRCPhysBone", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool isDb = !isPb && tn.IndexOf("DynamicBone", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!isPb && !isDb) continue;
+
+                    var so = new SerializedObject(mb);
+                    if (isPb)
+                    {
+                        var gravProp = so.FindProperty("gravity");
+                        float gravity = gravProp != null ? gravProp.floatValue : 0f;
+                        if (gravity <= 0.01f) continue;
+
+                        var rootProp = so.FindProperty("rootTransform");
+                        Transform rootTf = (rootProp != null ? rootProp.objectReferenceValue as Transform : null) ?? mb.transform;
+                        var endProp = so.FindProperty("endpointPosition");
+                        Vector3 endLocal = endProp != null ? endProp.vector3Value : Vector3.zero;
+
+                        MeasureDeepestChainLength(rootTf, 0f, endLocal, out float chainLen, out Vector3 tipWorld);
+                        float currentDrop = rootTf.position.y - tipWorld.y;
+                        float possibleDrop = Mathf.Max(0f, chainLen - Mathf.Max(0f, currentDrop));
+                        float est = Mathf.Clamp(possibleDrop * Mathf.Clamp01(gravity * 2.0f), 0f, 0.25f);
+                        if (est > maxDrop) maxDrop = est;
+                    }
+                    else
+                    {
+                        var gravProp = so.FindProperty("m_Gravity");
+                        Vector3 gVec = gravProp != null ? gravProp.vector3Value : Vector3.zero;
+                        if (gVec.y >= -0.001f) continue;
+
+                        var rootProp = so.FindProperty("m_Root");
+                        Transform rootTf = (rootProp != null ? rootProp.objectReferenceValue as Transform : null) ?? mb.transform;
+                        MeasureDeepestChainLength(rootTf, 0f, Vector3.zero, out float chainLen, out Vector3 tipWorld);
+                        float currentDrop = rootTf.position.y - tipWorld.y;
+                        float possibleDrop = Mathf.Max(0f, chainLen - Mathf.Max(0f, currentDrop));
+                        float est = Mathf.Clamp(possibleDrop * Mathf.Clamp01((-gVec.y) * 20f), 0f, 0.25f);
+                        if (est > maxDrop) maxDrop = est;
+                    }
+                }
+            }
+            catch { }
+            return maxDrop;
+        }
+
         // ==========================================================================================
         public static void ComputeUnifiedWorldYBounds(IEnumerable<GameObject> groupObjects, out float sharedTopY, out float sharedBottomY)
         {
@@ -986,6 +1071,7 @@ namespace VrcRadialMenuStudio
 
             float minY = float.MaxValue;
             float maxY = float.MinValue;
+            float maxGravityDrop = 0f;
             int samples = 0;
             var tempMesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
 
@@ -1061,6 +1147,9 @@ namespace VrcRadialMenuStudio
                                 }
                             }
                         }
+
+                        float gravDrop = EstimatePhysBoneGravityExtraDrop(go);
+                        if (gravDrop > maxGravityDrop) maxGravityDrop = gravDrop;
                     }
                     finally
                     {
@@ -1082,7 +1171,7 @@ namespace VrcRadialMenuStudio
                 float spanY = maxY - minY;
                 float pad = Mathf.Clamp(spanY * 0.06f, 0.004f, 0.025f);
                 sharedTopY = maxY + pad;
-                sharedBottomY = minY - pad;
+                sharedBottomY = minY - pad - maxGravityDrop;
             }
         }
 

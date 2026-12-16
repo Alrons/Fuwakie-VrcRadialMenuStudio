@@ -11,6 +11,95 @@ namespace VrcRadialMenuStudio
 {
     public static partial class VrcRadialMenuBuilder
     {
+        internal static bool IsValidVisualRenderer(Renderer r)
+        {
+            if (r == null) return false;
+            if (r is SkinnedMeshRenderer smr) return smr.sharedMesh != null;
+            if (r is MeshRenderer)
+                return r.TryGetComponent<MeshFilter>(out var mf) && mf != null && mf.sharedMesh != null;
+            return true;
+        }
+
+        internal static bool IsSafeToToggleGameObjectActive(GameObject go)
+        {
+            if (go == null) return false;
+            bool hasValidRenderer = false;
+            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+            {
+                if (IsValidVisualRenderer(r))
+                {
+                    hasValidRenderer = true;
+                    break;
+                }
+            }
+            if (!hasValidRenderer) return true;
+
+            foreach (var comp in go.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null) continue;
+                string tn = comp.GetType().Name;
+                if (tn.IndexOf("ModularAvatarMergeArmature", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    tn.IndexOf("ModularAvatarBoneProxy", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    tn.IndexOf("ModularAvatarMeshSettings", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    tn.IndexOf("VRCPhysBone", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    tn.IndexOf("DynamicBone", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    tn.Equals("Animator", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            foreach (Transform tr in go.GetComponentsInChildren<Transform>(true))
+            {
+                if (tr == null || tr == go.transform) continue;
+                string n = tr.name;
+                if (n.StartsWith("Armature", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(n, "Hips", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void WriteSafeToggleVisibility(AnimationClip clip, GameObject avatarRoot, GameObject go, bool visible)
+        {
+            string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
+            if (IsSafeToToggleGameObjectActive(go))
+            {
+                float v = visible ? 1f : 0f;
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(v));
+                foreach (var repGo in CollectReparentedMaChildObjects(go, avatarRoot))
+                {
+                    string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), ConstantCurve(v));
+                }
+            }
+            else
+            {
+                if (!go.activeSelf)
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(1f));
+
+                foreach (var repGo in CollectReparentedMaChildObjects(go, avatarRoot))
+                {
+                    if (!repGo.activeSelf)
+                    {
+                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), ConstantCurve(1f));
+                    }
+                }
+
+                float v = visible ? 1f : 0f;
+                foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!IsValidVisualRenderer(r)) continue;
+                    string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot.transform);
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, r.GetType(), "m_Enabled"), ConstantCurve(v));
+                }
+            }
+        }
+
         private static AnimationClip BuildToggleClip(GameObject avatarRoot, string clipName, List<GameObject> objs, List<RadialBlendShapeRule> bsRules, bool turnOn, HashSet<GameObject> invertedObjects = null)
         {
             var clip = new AnimationClip { name = clipName, frameRate = 60f };
@@ -20,14 +109,7 @@ namespace VrcRadialMenuStudio
                 foreach (var go in objs.Where(g => g != null && g != avatarRoot && g.transform.IsChildOf(avatarRoot.transform)).Distinct())
                 {
                     bool effOn = (invertedObjects != null && invertedObjects.Contains(go)) ? !turnOn : turnOn;
-                    string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(effOn ? 1f : 0f));
-
-                    foreach (var repGo in CollectReparentedMaChildObjects(go, avatarRoot))
-                    {
-                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
-                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), ConstantCurve(effOn ? 1f : 0f));
-                    }
+                    WriteSafeToggleVisibility(clip, avatarRoot, go, effOn);
                 }
             }
 
@@ -53,8 +135,7 @@ namespace VrcRadialMenuStudio
             var clip = new AnimationClip { name = clipName, frameRate = 60f };
             foreach (var go in hideObjs.Where(g => g != null && g != avatarRoot && g.transform.IsChildOf(avatarRoot.transform)).Distinct())
             {
-                string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
-                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(0f));
+                WriteSafeToggleVisibility(clip, avatarRoot, go, false);
             }
             return clip;
         }
@@ -64,8 +145,7 @@ namespace VrcRadialMenuStudio
             var clip = new AnimationClip { name = clipName, frameRate = 60f };
             foreach (var go in enableObjs.Where(g => g != null && g != avatarRoot && g.transform.IsChildOf(avatarRoot.transform)).Distinct())
             {
-                string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
-                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(1f));
+                WriteSafeToggleVisibility(clip, avatarRoot, go, true);
             }
             return clip;
         }
@@ -117,15 +197,8 @@ namespace VrcRadialMenuStudio
             {
                 foreach (var go in allFolderObjs.Where(g => g != null && g != avatarRoot && g.transform.IsChildOf(avatarRoot.transform)).Distinct())
                 {
-                    string path = AnimationUtility.CalculateTransformPath(go.transform, avatarRoot.transform);
                     bool isOn = activeSet.Contains(go) && (forceOffObjs == null || !forceOffObjs.Contains(go));
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), ConstantCurve(isOn ? 1f : 0f));
-
-                    foreach (var repGo in CollectReparentedMaChildObjects(go, avatarRoot))
-                    {
-                        string repPath = AnimationUtility.CalculateTransformPath(repGo.transform, avatarRoot.transform);
-                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(repPath, typeof(GameObject), "m_IsActive"), ConstantCurve(isOn ? 1f : 0f));
-                    }
+                    WriteSafeToggleVisibility(clip, avatarRoot, go, isOn);
                 }
             }
 

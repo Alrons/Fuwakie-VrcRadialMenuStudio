@@ -2,6 +2,12 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.2] - 2026-12-16
+### Fixed
+- **Preserved PhysBone / Animator / Modular Avatar physics on toggle:** Accessories containing `VRCPhysBone`, `DynamicBone`, embedded `Animator`, `ModularAvatarBoneProxy` / `MergeArmature`, or nested armatures are now toggled via `Renderer.m_Enabled` instead of cycling `GameObject.m_IsActive` (`0 <-> 1`), preventing PhysBone re-initialization and compounded gravity droop after toggling items off and back on.
+- **Smooth `lilToon Fur` dissolve and PhysBone gravity bounds:** Added reliable `AssetDatabase` lookup fallbacks for custom `lilToon Fur` dissolve shaders (preventing fur sub-meshes from snapping off halfway) and accounted for hanging PhysBone gravity drop when computing vertical dissolve bounds so hanging accessories dissolve smoothly to the very end.
+- **Meshless renderer guard in static dissolve states:** Empty placeholder renderers without an assigned mesh are now skipped consistently in static dissolve state clips as well.
+
 ## [1.2.1] - 2026-12-16
 ### Fixed
 - **Save / Build crash (`MissingComponentException: There is no 'MeshFilter'`) on meshless renderers:** Fixed unsafe null-conditional `GetComponent<MeshFilter>()?.sharedMesh` checks during dissolve bounds computation that caused `Save` / `Build` to abort whenever a target object contained an empty `SkinnedMeshRenderer` (with no assigned mesh), a `MeshRenderer` without a `MeshFilter`, or non-mesh renderers such as `ParticleSystemRenderer`.
