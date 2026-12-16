@@ -291,7 +291,8 @@ namespace VrcRadialMenuStudio
             List<GameObject> allFolderObjs,
             List<RadialBlendShapeRule> activeBsRules,
             List<RadialBlendShapeRule> allFolderBsRules,
-            HashSet<GameObject> forceOffObjs = null)
+            HashSet<GameObject> forceOffObjs = null,
+            HashSet<string> sharedBsKeys = null)
         {
             var clip = new AnimationClip { name = clipName, frameRate = 60f };
             var activeSet = activeObjs != null ? new HashSet<GameObject>(activeObjs.Where(g => g != null)) : new HashSet<GameObject>();
@@ -329,8 +330,14 @@ namespace VrcRadialMenuStudio
                     string path = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
                     string key = $"{path}::{rule.blendShapeName}";
                     if (!writtenBs.Add(key)) continue;
-                    float w = activeBsMap.TryGetValue(key, out var act) ? act.val : rule.valueWhenOff;
-                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), $"blendShape.{rule.blendShapeName}"), ConstantCurve(w));
+                    if (activeBsMap.TryGetValue(key, out var act))
+                    {
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), $"blendShape.{rule.blendShapeName}"), ConstantCurve(act.val));
+                    }
+                    else if (sharedBsKeys == null || !sharedBsKeys.Contains(key))
+                    {
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), $"blendShape.{rule.blendShapeName}"), ConstantCurve(rule.valueWhenOff));
+                    }
                 }
             }
 
@@ -342,7 +349,8 @@ namespace VrcRadialMenuStudio
             GameObject avatarRoot,
             List<RadialBlendShapeRule> activeBsRules,
             List<RadialBlendShapeRule> allPoolBsRules,
-            float dur)
+            float dur,
+            HashSet<string> sharedBsKeys = null)
         {
             if (clip == null || avatarRoot == null || allPoolBsRules == null || allPoolBsRules.Count == 0) return;
 
@@ -368,7 +376,13 @@ namespace VrcRadialMenuStudio
                 string path = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
                 string key = $"{path}::{rule.blendShapeName}";
                 if (!written.Add(key)) continue;
-                float w = activeBsMap.TryGetValue(key, out float av) ? av : rule.valueWhenOff;
+                float w;
+                if (activeBsMap.TryGetValue(key, out float av))
+                    w = av;
+                else if (sharedBsKeys != null && sharedBsKeys.Contains(key))
+                    continue;
+                else
+                    w = rule.valueWhenOff;
                 AnimationUtility.SetEditorCurve(
                     clip,
                     EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), $"blendShape.{rule.blendShapeName}"),
@@ -518,7 +532,9 @@ namespace VrcRadialMenuStudio
             float overrideTopY = float.NaN,
             float overrideBotY = float.NaN,
             bool allowFullTier = true,
-            Dictionary<int, string> steadyParamsByVal = null)
+            Dictionary<int, string> steadyParamsByVal = null,
+            HashSet<string> sharedBsKeys = null,
+            Dictionary<int, float> seamOffsetByVal = null)
         {
             if (ctrl == null || entries == null || entries.Count == 0) return;
             if (!ctrl.parameters.Any(p => p.name == intParamName))
@@ -591,15 +607,16 @@ namespace VrcRadialMenuStudio
 
                 if (allBs != null && allBs.Count > 0)
                 {
+                    var zeroStateBsRules = unconditionalZeroFallback ? fallbackBsRules : null;
                     var rawBsNone = new AnimationClip { name = $"{prefix}_{intParamName}_BS_0", frameRate = 60f };
-                    WritePoolBlendShapeCurves(rawBsNone, avatarRoot, fallbackBsRules, allBs, 0.02f);
+                    WritePoolBlendShapeCurves(rawBsNone, avatarRoot, zeroStateBsRules, allBs, 0.02f, sharedBsKeys);
                     var bsNoneClip = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_BS_0.anim", rawBsNone);
 
                     var bsClips = new List<(int val, string stateName, AnimationClip clip)>();
                     foreach (var e in entries)
                     {
                         var rawBs = new AnimationClip { name = $"{prefix}_{intParamName}_BS_{e.val}", frameRate = 60f };
-                        WritePoolBlendShapeCurves(rawBs, avatarRoot, e.bsRules, allBs, 0.02f);
+                        WritePoolBlendShapeCurves(rawBs, avatarRoot, e.bsRules, allBs, 0.02f, sharedBsKeys);
                         var bsClip = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_BS_{e.val}.anim", rawBs);
                         bsClips.Add((e.val, $"BS_{e.val}_{e.name}", bsClip));
                     }
@@ -666,8 +683,20 @@ namespace VrcRadialMenuStudio
                     VrcRadialDissolveBridge.BuildLiteStaticStateClip(avatarRoot, $"{prefix}_{intParamName}_G{gIdx}_InitON", g.objs, null, visible: true));
                 var initOffClip = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_G{gIdx}_InitOFF.anim",
                     VrcRadialDissolveBridge.BuildLiteStaticStateClip(avatarRoot, $"{prefix}_{intParamName}_G{gIdx}_InitOFF", g.objs, null, visible: false));
+                float groupSeamOffset = seamOffset;
+                if (seamOffsetByVal != null)
+                {
+                    foreach (int v in g.allowedVals)
+                    {
+                        if (v > 0 && seamOffsetByVal.TryGetValue(v, out float ov))
+                        {
+                            groupSeamOffset = ov;
+                            break;
+                        }
+                    }
+                }
                 var dissOnClip = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_G{gIdx}_DissolveON.anim",
-                    VrcRadialDissolveBridge.BuildLiteDissolveClip(avatarRoot, $"{prefix}_{intParamName}_G{gIdx}_DissolveON", g.objs, null, turnOn: true, sharedTopY, sharedBotY, dur, borderW, enableSeamOverlap: true, seamOffset: seamOffset));
+                    VrcRadialDissolveBridge.BuildLiteDissolveClip(avatarRoot, $"{prefix}_{intParamName}_G{gIdx}_DissolveON", g.objs, null, turnOn: true, sharedTopY, sharedBotY, dur, borderW, enableSeamOverlap: true, seamOffset: groupSeamOffset));
                 var dissOffClip = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_G{gIdx}_DissolveOFF.anim",
                     VrcRadialDissolveBridge.BuildLiteDissolveClip(avatarRoot, $"{prefix}_{intParamName}_G{gIdx}_DissolveOFF", g.objs, null, turnOn: false, sharedTopY, sharedBotY, dur, borderW, enableSeamOverlap: false));
 
@@ -775,15 +804,16 @@ namespace VrcRadialMenuStudio
 
             if (hasBs)
             {
+                var zeroStateBsRules = unconditionalZeroFallback ? fallbackBsRules : null;
                 var rawIdle0 = new AnimationClip { name = $"{prefix}_{intParamName}_VfxIdle_0", frameRate = 60f };
-                WritePoolBlendShapeCurves(rawIdle0, avatarRoot, fallbackBsRules, allBs, 0.02f);
+                WritePoolBlendShapeCurves(rawIdle0, avatarRoot, zeroStateBsRules, allBs, 0.02f, sharedBsKeys);
                 var idle0 = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_VfxIdle_0.anim", rawIdle0);
 
                 var play0 = new AnimationClip { name = $"{prefix}_{intParamName}_VfxPlay_0", frameRate = 60f };
                 var play0Settings = AnimationUtility.GetAnimationClipSettings(play0);
                 play0Settings.loopTime = false;
                 AnimationUtility.SetAnimationClipSettings(play0, play0Settings);
-                WritePoolBlendShapeCurves(play0, avatarRoot, fallbackBsRules, allBs, dur);
+                WritePoolBlendShapeCurves(play0, avatarRoot, zeroStateBsRules, allBs, dur, sharedBsKeys);
                 play0 = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_VfxPlay_0.anim", play0);
 
                 staticClips.Add(idle0);
@@ -793,14 +823,14 @@ namespace VrcRadialMenuStudio
                 foreach (var e in entries)
                 {
                     var rawIdleK = new AnimationClip { name = $"{prefix}_{intParamName}_VfxIdle_{e.val}", frameRate = 60f };
-                    WritePoolBlendShapeCurves(rawIdleK, avatarRoot, e.bsRules, allBs, 0.02f);
+                    WritePoolBlendShapeCurves(rawIdleK, avatarRoot, e.bsRules, allBs, 0.02f, sharedBsKeys);
                     var idleK = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_VfxIdle_{e.val}.anim", rawIdleK);
 
                     var playK = new AnimationClip { name = $"{prefix}_{intParamName}_VfxPlay_{e.val}", frameRate = 60f };
                     var pkSettings = AnimationUtility.GetAnimationClipSettings(playK);
                     pkSettings.loopTime = false;
                     AnimationUtility.SetAnimationClipSettings(playK, pkSettings);
-                    WritePoolBlendShapeCurves(playK, avatarRoot, e.bsRules, allBs, dur);
+                    WritePoolBlendShapeCurves(playK, avatarRoot, e.bsRules, allBs, dur, sharedBsKeys);
                     playK = CreateOrReplaceClip($"{clipsFolder}/{prefix}_{intParamName}_VfxPlay_{e.val}.anim", playK);
 
                     staticClips.Add(idleK);
@@ -1751,7 +1781,7 @@ namespace VrcRadialMenuStudio
                 ctrl.AddParameter(new AnimatorControllerParameter { name = stretchParam, type = AnimatorControllerParameterType.Float });
 
             var sm = new AnimatorStateMachine { name = $"RadialPB_{targetBoolParam}" };
-            AddLayerToController(ctrl, 1, sm.name, sm);
+            AddLayerToController(ctrl, ctrl.layers.Length, sm.name, sm);
 
             var stWait = sm.AddState("Wait", new Vector3(240, 60, 0));
             stWait.motion = emptyClip; stWait.writeDefaultValues = false;
@@ -1770,6 +1800,47 @@ namespace VrcRadialMenuStudio
             var tOff = stWait.AddTransition(stOff); tOff.hasExitTime = false; tOff.duration = 0f;
             tOff.AddCondition(AnimatorConditionMode.Greater, 0.6f, stretchParam);
             tOff.AddCondition(AnimatorConditionMode.If, 0f, targetBoolParam);
+
+            var tBackOn = stOn.AddTransition(stWait); tBackOn.hasExitTime = false; tBackOn.duration = 0f;
+            tBackOn.AddCondition(AnimatorConditionMode.Less, 0.25f, stretchParam);
+
+            var tBackOff = stOff.AddTransition(stWait); tBackOff.hasExitTime = false; tBackOff.duration = 0f;
+            tBackOff.AddCondition(AnimatorConditionMode.Less, 0.25f, stretchParam);
+        }
+
+        private static void AddPhysBoneIntTriggerLayer(
+            AnimatorController ctrl,
+            string intParamName,
+            int targetVal,
+            string stretchParam,
+            AnimationClip emptyClip)
+        {
+            if (ctrl == null || string.IsNullOrEmpty(intParamName) || targetVal <= 0 || string.IsNullOrEmpty(stretchParam)) return;
+            if (!ctrl.parameters.Any(p => p.name == intParamName))
+                ctrl.AddParameter(new AnimatorControllerParameter { name = intParamName, type = AnimatorControllerParameterType.Int });
+            if (!ctrl.parameters.Any(p => p.name == stretchParam))
+                ctrl.AddParameter(new AnimatorControllerParameter { name = stretchParam, type = AnimatorControllerParameterType.Float });
+
+            var sm = new AnimatorStateMachine { name = $"RadialPB_{intParamName}_{targetVal}" };
+            AddLayerToController(ctrl, ctrl.layers.Length, sm.name, sm);
+
+            var stWait = sm.AddState("Wait", new Vector3(240, 60, 0));
+            stWait.motion = emptyClip; stWait.writeDefaultValues = false;
+            var stOn = sm.AddState("Toggle_ON", new Vector3(120, 180, 0));
+            stOn.motion = emptyClip; stOn.writeDefaultValues = false;
+            TryAttachVrcParameterDriverSet(stOn, intParamName, targetVal);
+            var stOff = sm.AddState("Toggle_OFF", new Vector3(360, 180, 0));
+            stOff.motion = emptyClip; stOff.writeDefaultValues = false;
+            TryAttachVrcParameterDriverSet(stOff, intParamName, 0f);
+            sm.defaultState = stWait;
+
+            var tOn = stWait.AddTransition(stOn); tOn.hasExitTime = false; tOn.duration = 0f;
+            tOn.AddCondition(AnimatorConditionMode.Greater, 0.6f, stretchParam);
+            tOn.AddCondition(AnimatorConditionMode.NotEqual, targetVal, intParamName);
+
+            var tOff = stWait.AddTransition(stOff); tOff.hasExitTime = false; tOff.duration = 0f;
+            tOff.AddCondition(AnimatorConditionMode.Greater, 0.6f, stretchParam);
+            tOff.AddCondition(AnimatorConditionMode.Equals, targetVal, intParamName);
 
             var tBackOn = stOn.AddTransition(stWait); tBackOn.hasExitTime = false; tBackOn.duration = 0f;
             tBackOn.AddCondition(AnimatorConditionMode.Less, 0.25f, stretchParam);
@@ -1807,7 +1878,7 @@ namespace VrcRadialMenuStudio
             float step = (1f - t0) / n;
 
             var sm = new AnimatorStateMachine { name = $"RadialPB_{floatParam}" };
-            AddLayerToController(ctrl, 1, sm.name, sm);
+            AddLayerToController(ctrl, ctrl.layers.Length, sm.name, sm);
 
             var stWait = sm.AddState("Wait", new Vector3(260, 40, 0));
             stWait.motion = emptyClip; stWait.writeDefaultValues = false;

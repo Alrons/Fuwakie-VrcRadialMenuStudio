@@ -829,17 +829,28 @@ namespace VrcRadialMenuStudio
                 }
                 else
                 {
-                    if (isOutfitFolder)
-                    {
-                        float nextSeam = EditorGUILayout.Slider(
+                    EditorGUILayout.BeginHorizontal();
+                    float nextSeam = EditorGUILayout.Slider(
+                        new GUIContent(
                             L("Line Seam Offset", "Стык линий", "ライン接合オフセット"),
-                            node.dissolveSeamOffset, -0.25f, 0.25f);
-                        if (!Mathf.Approximately(nextSeam, node.dissolveSeamOffset))
+                            L("Shifts the dissolve cut line forward (+) or backward (-) when swapping outfits.",
+                              "Сдвигает линию среза вперёд (+) или назад (-) при смене одежды.",
+                              "衣装切替時のディゾルブ境界線を前後（＋／−）に微調整します。")),
+                        node.dissolveSeamOffset, -0.25f, 0.25f);
+                    if (!Mathf.Approximately(nextSeam, node.dissolveSeamOffset))
+                    {
+                        node.dissolveSeamOffset = nextSeam;
+                        node.isSaved = false;
+                    }
+                    if (!Mathf.Approximately(node.dissolveSeamOffset, 0.021f))
+                    {
+                        if (GUILayout.Button(new GUIContent("↺", L("Reset to default (0.021)", "Сбросить по умолчанию (0.021)", "デフォルトに戻す (0.021)")), EditorStyles.miniButton, GUILayout.Width(22)))
                         {
-                            node.dissolveSeamOffset = nextSeam;
+                            node.dissolveSeamOffset = 0.021f;
                             node.isSaved = false;
                         }
                     }
+                    EditorGUILayout.EndHorizontal();
 
                     EditorGUILayout.HelpBox(
                         L($"Basic Dissolve Lite ({shaderLabel}): 1 built-in animation (White edge • 2.0s • Top-to-Bottom, no particles).\nWant custom dissolve styles, colors, particles and full-avatar dissolve? Get Full Fuwakie on BOOTH:",

@@ -1013,6 +1013,132 @@ namespace VrcRadialMenuStudio
                 }
             }
 
+            // Вычисляем единые мировые Y-границы (верх/низ) по компонентам связности взаимоисключающих нарядов/вещей
+            // (включая Pool-ы, Float-наряды с расцветками, отдельные Bool-вещи и Outfits-папки),
+            // чтобы при смене любых двух нарядов линии среза стартовали в одной точке и шли с одинаковой скоростью без зазора и обгона!
+            var unifiedDissolveBoundsByNode = new Dictionary<RadialMenuNode, (float topY, float botY)>();
+            {
+                var dissolveNodes = new List<RadialMenuNode>();
+                var dissolveNodeSet = new HashSet<RadialMenuNode>();
+                void RegisterDissolveNode(RadialMenuNode dn)
+                {
+                    if (dn == null || dn.targetObjects == null || !dn.targetObjects.Any(g => g != null)) return;
+                    if (dissolveNodeSet.Add(dn)) dissolveNodes.Add(dn);
+                }
+
+                foreach (var pc in poolConfigs)
+                {
+                    if (pc.pool == null) continue;
+                    foreach (var pe in pc.pool) RegisterDissolveNode(pe.node);
+                }
+                foreach (var ni in newItems)
+                {
+                    if (ni.node == null || pooledNodes.Contains(ni.node)) continue;
+                    bool inheritF = ni.parentFolder != null && outfitFolderFloatNodes.Contains(ni.node);
+                    var effTm = inheritF ? ni.parentFolder.transitionMode : ni.node.transitionMode;
+                    if (effTm == RadialTransitionMode.Dissolve)
+                        RegisterDissolveNode(ni.node);
+                }
+                foreach (var ocfg in outfitFolderConfigs)
+                {
+                    if (ocfg.folder == null || ocfg.folder.transitionMode != RadialTransitionMode.Dissolve || ocfg.outfits == null) continue;
+                    foreach (var on in ocfg.outfits) RegisterDissolveNode(on);
+                }
+
+                var swapAdj = new Dictionary<RadialMenuNode, HashSet<RadialMenuNode>>();
+                void AddSwapEdge(RadialMenuNode a, RadialMenuNode b)
+                {
+                    if (a == null || b == null || a == b) return;
+                    if (!dissolveNodeSet.Contains(a) || !dissolveNodeSet.Contains(b)) return;
+                    if (!swapAdj.TryGetValue(a, out var sa)) { sa = new HashSet<RadialMenuNode>(); swapAdj[a] = sa; }
+                    if (!swapAdj.TryGetValue(b, out var sb)) { sb = new HashSet<RadialMenuNode>(); swapAdj[b] = sb; }
+                    sa.Add(b);
+                    sb.Add(a);
+                }
+
+                foreach (var pc in poolConfigs)
+                {
+                    if (pc.pool == null || pc.pool.Count < 2) continue;
+                    for (int i = 0; i < pc.pool.Count; i++)
+                        for (int j = i + 1; j < pc.pool.Count; j++)
+                            AddSwapEdge(pc.pool[i].node, pc.pool[j].node);
+                }
+
+                foreach (var ocfg in outfitFolderConfigs)
+                {
+                    if (ocfg.folder == null || ocfg.outfits == null) continue;
+                    var folderDissolveMembers = new List<RadialMenuNode>();
+                    foreach (var on in ocfg.outfits)
+                        if (on != null && dissolveNodeSet.Contains(on)) folderDissolveMembers.Add(on);
+                    foreach (var ni in newItems)
+                        if (ni.parentFolder == ocfg.folder && ni.node != null && outfitFolderFloatNodes.Contains(ni.node) && dissolveNodeSet.Contains(ni.node))
+                            folderDissolveMembers.Add(ni.node);
+                    for (int i = 0; i < folderDissolveMembers.Count; i++)
+                        for (int j = i + 1; j < folderDissolveMembers.Count; j++)
+                            AddSwapEdge(folderDissolveMembers[i], folderDissolveMembers[j]);
+                }
+
+                for (int i = 0; i < dissolveNodes.Count; i++)
+                {
+                    var a = dissolveNodes[i];
+                    var aObjs = a.targetObjects != null ? new HashSet<GameObject>(a.targetObjects.Where(g => g != null)) : null;
+                    mutualExcludedObjs.TryGetValue(a, out var aExcl);
+                    typedTurnOffByNode.TryGetValue(a, out var aTurnOffs);
+                    string aParam = a.ActiveParameterName;
+                    for (int j = i + 1; j < dissolveNodes.Count; j++)
+                    {
+                        var b = dissolveNodes[j];
+                        string bParam = b.ActiveParameterName;
+                        bool linked = mutualPairs.Contains((a, b)) || mutualPairs.Contains((b, a));
+                        if (!linked && aTurnOffs != null && !string.IsNullOrEmpty(bParam) &&
+                            aTurnOffs.Any(t => string.Equals(t.paramName, bParam, StringComparison.Ordinal)))
+                            linked = true;
+                        if (!linked && typedTurnOffByNode.TryGetValue(b, out var bTurnOffs) && !string.IsNullOrEmpty(aParam) &&
+                            bTurnOffs.Any(t => string.Equals(t.paramName, aParam, StringComparison.Ordinal)))
+                            linked = true;
+                        if (!linked && aExcl != null && b.targetObjects != null && b.targetObjects.Any(g => g != null && aExcl.Contains(g)))
+                            linked = true;
+                        if (!linked && aObjs != null && mutualExcludedObjs.TryGetValue(b, out var bExcl) && bExcl != null && aObjs.Any(g => bExcl.Contains(g)))
+                            linked = true;
+                        if (linked) AddSwapEdge(a, b);
+                    }
+                }
+
+                var visitedSwap = new HashSet<RadialMenuNode>();
+                foreach (var start in dissolveNodes)
+                {
+                    if (!visitedSwap.Add(start)) continue;
+                    var comp = new List<RadialMenuNode>();
+                    var queue = new Queue<RadialMenuNode>();
+                    queue.Enqueue(start);
+                    while (queue.Count > 0)
+                    {
+                        var cur = queue.Dequeue();
+                        comp.Add(cur);
+                        if (swapAdj.TryGetValue(cur, out var nbrs))
+                        {
+                            foreach (var nb in nbrs)
+                                if (visitedSwap.Add(nb)) queue.Enqueue(nb);
+                        }
+                    }
+
+                    var compObjs = new List<GameObject>();
+                    foreach (var cn in comp)
+                    {
+                        if (cn.targetObjects != null) compObjs.AddRange(cn.targetObjects.Where(g => g != null));
+                        if (mutualExcludedObjs.TryGetValue(cn, out var cnExcl) && cnExcl != null)
+                            compObjs.AddRange(cnExcl.Where(g => g != null));
+                    }
+                    compObjs = compObjs.Distinct().ToList();
+                    if (compObjs.Count > 0)
+                    {
+                        VrcRadialDissolveBridge.ComputeUnifiedWorldYBounds(compObjs, out float cTopY, out float cBotY);
+                        foreach (var cn in comp)
+                            unifiedDissolveBoundsByNode[cn] = (cTopY, cBotY);
+                    }
+                }
+            }
+
             // Словарь контролов для записи в VRCExpressionsMenu строго в порядке слотов папки (folder.children)
             var builtMenuControls = new Dictionary<RadialMenuNode, (string title, int type, string paramName, string subParamName, float val, Texture2D icon, ScriptableObject subMenu)>();
 
@@ -1046,7 +1172,12 @@ namespace VrcRadialMenuStudio
                 RadialDissolvePresetSpec msPreset = null;
                 if (msUsesDissolve)
                 {
-                    if (msInheritFolder && outfitFolderBoundsByFolder.TryGetValue(msParent, out var oBounds))
+                    if (unifiedDissolveBoundsByNode.TryGetValue(msNode, out var uBounds))
+                    {
+                        msTopY = uBounds.topY;
+                        msBotY = uBounds.botY;
+                    }
+                    else if (msInheritFolder && outfitFolderBoundsByFolder.TryGetValue(msParent, out var oBounds))
                     {
                         msTopY = oBounds.topY;
                         msBotY = oBounds.botY;
@@ -1236,6 +1367,81 @@ namespace VrcRadialMenuStudio
             }
             var bodyGuardSteadyParamsByObj = new Dictionary<GameObject, List<(string paramName, bool defaultOn)>>();
 
+            // 0-SharedBS. Выявляем общие BlendShapes, используемые >= 2 независимыми слоями (Пулы, Вещи/Наряды, Outfits-папки, Toggle-BS).
+            //    КРИТИЧНО: базовый нижний слой RadialSharedBS_Base создаём СТРОГО ДО ВСЕХ слоёв Пулов, Вещей и Нарядов,
+            //    чтобы он никогда не затирал активные BlendShapes слоёв выше!
+            var sharedBsCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var sharedBsDefaultOff = new Dictionary<string, (SkinnedMeshRenderer smr, string path, string bsName, float offVal)>(StringComparer.Ordinal);
+            void CountSharedBsRulesForOwner(IEnumerable<RadialBlendShapeRule> rules)
+            {
+                if (rules == null) return;
+                var seenInOwner = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var rule in rules)
+                {
+                    if (rule == null || string.IsNullOrEmpty(rule.blendShapeName)) continue;
+                    var smr = rule.ResolveRenderer(avatarRoot);
+                    if (smr == null || smr.sharedMesh == null || smr.sharedMesh.GetBlendShapeIndex(rule.blendShapeName) < 0) continue;
+                    string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
+                    string key = $"{rp}::{rule.blendShapeName}";
+                    if (seenInOwner.Add(key))
+                    {
+                        sharedBsCounts[key] = sharedBsCounts.TryGetValue(key, out int c) ? c + 1 : 1;
+                        if (!sharedBsDefaultOff.ContainsKey(key))
+                            sharedBsDefaultOff[key] = (smr, rp, rule.blendShapeName, rule.valueWhenOff);
+                    }
+                }
+            }
+
+            foreach (var pc in poolConfigs)
+            {
+                if (pc.pool == null) continue;
+                CountSharedBsRulesForOwner(pc.pool.Where(e => e.node?.blendShapeRules != null).SelectMany(e => e.node.blendShapeRules));
+            }
+            foreach (var entry in newItems)
+            {
+                if (entry.node == null || pooledNodes.Contains(entry.node) || entry.node.blendShapeRules == null) continue;
+                CountSharedBsRulesForOwner(entry.node.blendShapeRules);
+            }
+            foreach (var ocfg in outfitFolderConfigs)
+            {
+                if (ocfg.outfits == null) continue;
+                CountSharedBsRulesForOwner(ocfg.outfits.Where(o => o?.blendShapeRules != null).SelectMany(o => o.blendShapeRules));
+            }
+            foreach (var entry in newSliders)
+            {
+                var node = entry.node;
+                if (node == null || node.radialControlMode != RadialBlendShapeControlMode.ToggleButton) continue;
+                var smr = node.radialBlendShapeRenderer;
+                if (smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(node.radialBlendShapeName)) continue;
+                if (smr.sharedMesh.GetBlendShapeIndex(node.radialBlendShapeName) < 0) continue;
+                string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
+                string key = $"{rp}::{node.radialBlendShapeName}";
+                sharedBsCounts[key] = sharedBsCounts.TryGetValue(key, out int c) ? c + 1 : 1;
+                if (!sharedBsDefaultOff.ContainsKey(key))
+                    sharedBsDefaultOff[key] = (smr, rp, node.radialBlendShapeName, node.radialMinValue);
+            }
+
+            var sharedBsKeys = new HashSet<string>(sharedBsCounts.Where(kv => kv.Value >= 2).Select(kv => kv.Key), StringComparer.Ordinal);
+            if (sharedBsKeys.Count > 0)
+            {
+                var baseBsClip = new AnimationClip { name = "VrcRadialStudio_SharedBS_BaseOFF", frameRate = 60f };
+                foreach (var k in sharedBsKeys)
+                {
+                    var info = sharedBsDefaultOff[k];
+                    AnimationUtility.SetEditorCurve(
+                        baseBsClip,
+                        EditorCurveBinding.FloatCurve(info.path, typeof(SkinnedMeshRenderer), $"blendShape.{info.bsName}"),
+                        ConstantCurve(info.offVal));
+                }
+                baseBsClip = CreateOrReplaceClip($"{clipsFolder}/VrcRadialStudio_SharedBS_BaseOFF.anim", baseBsClip);
+                var baseSm = new AnimatorStateMachine { name = "RadialSharedBS_Base" };
+                AddLayerToController(fxCtrl, addedLayers++, baseSm.name, baseSm);
+                var stBase = baseSm.AddState("Base_OFF", new Vector3(240, 80, 0));
+                stBase.motion = baseBsClip;
+                stBase.writeDefaultValues = false;
+                baseSm.defaultState = stBase;
+            }
+
             foreach (var pc in poolConfigs)
             {
                 var pool = pc.pool;
@@ -1268,6 +1474,7 @@ namespace VrcRadialMenuStudio
                 var poolPreset = VrcRadialDissolveBridge.ResolvePreset(poolLeadNode.dissolvePresetId, poolFamily, poolFull, poolLeadNode.dissolveEnableParticles, poolLeadNode.dissolveEnableLaser);
 
                 var poolSteadyByVal = new Dictionary<int, string>();
+                var poolSeamOffsetByVal = new Dictionary<int, float>();
                 var poolGroupEntries = new List<(int val, string name, List<GameObject> targetObjects, List<RadialBlendShapeRule> bsRules)>();
                 for (int i = 0; i < pool.Count; i++)
                 {
@@ -1275,6 +1482,7 @@ namespace VrcRadialMenuStudio
                     int val = i + 1;
                     string sName = RadialRichTextUtility.SanitizeFileName(n.title);
                     poolGroupEntries.Add((val, sName, n.targetObjects, n.blendShapeRules));
+                    poolSeamOffsetByVal[val] = n.dissolveSeamOffset;
                     var poolMaHidden = CollectAndMergeBodyGuardObjects(avatarRoot, n, allManagedStudioTargetObjs);
                     if (poolMaHidden.Count > 0)
                     {
@@ -1287,16 +1495,41 @@ namespace VrcRadialMenuStudio
                     summary.itemsBuilt++;
                 }
 
+                float poolTopY = float.NaN, poolBotY = float.NaN;
+                if (unifiedDissolveBoundsByNode.TryGetValue(poolLeadNode, out var poolUnifiedBounds))
+                {
+                    poolTopY = poolUnifiedBounds.topY;
+                    poolBotY = poolUnifiedBounds.botY;
+                }
+
                 poolTurnOffByParam.TryGetValue(poolParam, out var poolTurnOffs);
                 BuildDissolveRadioIntGroupLayers(
                     fxCtrl, ref addedLayers, avatarRoot, avFolder, clipsFolder, liteMatsFolder, $"Pool_{pc.counter}",
                     poolParam, defaultPoolIdx, poolGroupEntries, allPoolObjs, allPoolBs,
                     poolFamily, poolPreset,
                     fallbackVal: fallbackPoolVal,
+                    seamOffset: poolLeadNode.dissolveSeamOffset,
                     fallbackSiblings: poolFallbackSiblings,
                     poolTurnOffParams: poolTurnOffs,
+                    overrideTopY: poolTopY,
+                    overrideBotY: poolBotY,
                     allowFullTier: poolFull,
-                    steadyParamsByVal: poolSteadyByVal);
+                    steadyParamsByVal: poolSteadyByVal,
+                    sharedBsKeys: sharedBsKeys,
+                    seamOffsetByVal: poolSeamOffsetByVal);
+
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    var n = pool[i].node;
+                    if (n != null && n.enablePhysBoneTrigger && !string.IsNullOrEmpty(n.physBoneParameter))
+                    {
+                        string stretchParam = n.physBoneParameter.EndsWith("_Stretch", StringComparison.OrdinalIgnoreCase)
+                            ? n.physBoneParameter
+                            : n.physBoneParameter + "_Stretch";
+                        AddPhysBoneIntTriggerLayer(fxCtrl, poolParam, i + 1, stretchParam, emptyClip);
+                        addedLayers++;
+                    }
+                }
 
                 var activeSpawnObjs = defaultPoolIdx > 0 && pool[defaultPoolIdx - 1].node.targetObjects != null
                     ? new HashSet<GameObject>(pool[defaultPoolIdx - 1].node.targetObjects.Where(g => g != null))
@@ -1305,66 +1538,6 @@ namespace VrcRadialMenuStudio
                 {
                     ApplySafeSpawnVisibilityInScene(go, activeSpawnObjs.Contains(go));
                 }
-            }
-
-            // 0. Выявляем общие BlendShapes, используемые >= 2 независимыми вещами в «Меню одежды»
-            //    (например, blendShape.heels у Booties, Slippers и Sneakers).
-            //    Если каждый OFF-клип пишет heels = 0, то выключенные Sneakers (слой выше) навсегда затирают Booties (слой ниже)!
-            //    Решение: 1 базовый нижний слой RadialSharedBS_Base (ставит все общие BS в valueWhenOff),
-            //    а OFF-клипы отдельных вещей НЕ пишут общие BS — пишут только ON-клипы!
-            var sharedBsCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-            var sharedBsDefaultOff = new Dictionary<string, (SkinnedMeshRenderer smr, string path, string bsName, float offVal)>(StringComparer.Ordinal);
-            foreach (var entry in newItems)
-            {
-                if (entry.node == null || pooledNodes.Contains(entry.node) || entry.node.blendShapeRules == null) continue;
-                var seenInNode = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var rule in entry.node.blendShapeRules)
-                {
-                    if (rule == null || string.IsNullOrEmpty(rule.blendShapeName)) continue;
-                    var smr = rule.ResolveRenderer(avatarRoot);
-                    if (smr == null || smr.sharedMesh == null || smr.sharedMesh.GetBlendShapeIndex(rule.blendShapeName) < 0) continue;
-                    string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
-                    string key = $"{rp}::{rule.blendShapeName}";
-                    if (seenInNode.Add(key))
-                    {
-                        sharedBsCounts[key] = sharedBsCounts.TryGetValue(key, out int c) ? c + 1 : 1;
-                        if (!sharedBsDefaultOff.ContainsKey(key))
-                            sharedBsDefaultOff[key] = (smr, rp, rule.blendShapeName, rule.valueWhenOff);
-                    }
-                }
-            }
-            foreach (var entry in newSliders)
-            {
-                var node = entry.node;
-                if (node == null || node.radialControlMode != RadialBlendShapeControlMode.ToggleButton) continue;
-                var smr = node.radialBlendShapeRenderer;
-                if (smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(node.radialBlendShapeName)) continue;
-                if (smr.sharedMesh.GetBlendShapeIndex(node.radialBlendShapeName) < 0) continue;
-                string rp = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
-                string key = $"{rp}::{node.radialBlendShapeName}";
-                sharedBsCounts[key] = sharedBsCounts.TryGetValue(key, out int c) ? c + 1 : 1;
-                if (!sharedBsDefaultOff.ContainsKey(key))
-                    sharedBsDefaultOff[key] = (smr, rp, node.radialBlendShapeName, node.radialMinValue);
-            }
-            var sharedBsKeys = new HashSet<string>(sharedBsCounts.Where(kv => kv.Value >= 2).Select(kv => kv.Key), StringComparer.Ordinal);
-            if (sharedBsKeys.Count > 0)
-            {
-                var baseBsClip = new AnimationClip { name = "VrcRadialStudio_SharedBS_BaseOFF", frameRate = 60f };
-                foreach (var k in sharedBsKeys)
-                {
-                    var info = sharedBsDefaultOff[k];
-                    AnimationUtility.SetEditorCurve(
-                        baseBsClip,
-                        EditorCurveBinding.FloatCurve(info.path, typeof(SkinnedMeshRenderer), $"blendShape.{info.bsName}"),
-                        ConstantCurve(info.offVal));
-                }
-                baseBsClip = CreateOrReplaceClip($"{clipsFolder}/VrcRadialStudio_SharedBS_BaseOFF.anim", baseBsClip);
-                var baseSm = new AnimatorStateMachine { name = "RadialSharedBS_Base" };
-                AddLayerToController(fxCtrl, addedLayers++, baseSm.name, baseSm);
-                var stBase = baseSm.AddState("Base_OFF", new Vector3(240, 80, 0));
-                stBase.motion = baseBsClip;
-                stBase.writeDefaultValues = false;
-                baseSm.defaultState = stBase;
             }
 
             List<RadialBlendShapeRule> FilterNonSharedBsRules(List<RadialBlendShapeRule> rules)
@@ -1501,7 +1674,12 @@ namespace VrcRadialMenuStudio
                     {
                         VrcRadialDissolveBridge.RemoveExternalFullRadialVfx(avatarRoot, pName);
                         float sharedTopY, sharedBotY;
-                        if (inheritFolderTransition && outfitFolderBoundsByFolder.TryGetValue(parentFolder, out var folderBounds))
+                        if (unifiedDissolveBoundsByNode.TryGetValue(node, out var itemUnifiedBounds))
+                        {
+                            sharedTopY = itemUnifiedBounds.topY;
+                            sharedBotY = itemUnifiedBounds.botY;
+                        }
+                        else if (inheritFolderTransition && outfitFolderBoundsByFolder.TryGetValue(parentFolder, out var folderBounds))
                         {
                             sharedTopY = folderBounds.topY;
                             sharedBotY = folderBounds.botY;
@@ -1514,8 +1692,8 @@ namespace VrcRadialMenuStudio
                                 unifiedGroupObjs.AddRange(partnerObjs.Where(g => g != null));
                             VrcRadialDissolveBridge.ComputeUnifiedWorldYBounds(unifiedGroupObjs, out sharedTopY, out sharedBotY);
                         }
-                        bool useSeamOverlap = inheritFolderTransition || (mutualExcludedObjs.TryGetValue(node, out var seamPartners) && seamPartners != null && seamPartners.Count > 0);
-                        float effSeamOffset = inheritFolderTransition && parentFolder != null ? parentFolder.dissolveSeamOffset : 0.021f;
+                        float effSeamOffset = inheritFolderTransition && parentFolder != null ? parentFolder.dissolveSeamOffset : node.dissolveSeamOffset;
+                        bool useSeamOverlap = inheritFolderTransition || (mutualExcludedObjs.TryGetValue(node, out var seamPartners) && seamPartners != null && seamPartners.Count > 0) || !Mathf.Approximately(effSeamOffset, 0.021f);
 
                         VrcRadialDissolveBridge.PrepareLiteDissolveMaterials(avatarRoot, node.targetObjects, liteMatsFolder, sharedTopY, sharedBotY, itemPreset);
                         var initOnClip = CreateOrReplaceClip($"{clipsFolder}/{safeName}_InitON.anim",
@@ -1727,7 +1905,8 @@ namespace VrcRadialMenuStudio
                         builtMenuControls[o] = (o.title, 102, outfitParam, null, val, o.customIcon, null);
                         summary.itemsBuilt++;
                     }
-                    bool hasUnifiedBounds = outfitFolderBoundsByFolder.TryGetValue(folder, out var folderUnifiedBounds);
+                    bool hasUnifiedBounds = (outfits.Count > 0 && unifiedDissolveBoundsByNode.TryGetValue(outfits[0], out var folderUnifiedBounds))
+                        || outfitFolderBoundsByFolder.TryGetValue(folder, out folderUnifiedBounds);
                     BuildDissolveRadioIntGroupLayers(
                         fxCtrl, ref addedLayers, avatarRoot, avFolder, clipsFolder, liteMatsFolder, $"Outfit_{safeFolder}",
                         outfitParam, defaultOutfitIdx, folderGroupEntries, allFolderObjects, allFolderBs,
@@ -1739,7 +1918,8 @@ namespace VrcRadialMenuStudio
                         overrideTopY: hasUnifiedBounds ? folderUnifiedBounds.topY : float.NaN,
                         overrideBotY: hasUnifiedBounds ? folderUnifiedBounds.botY : float.NaN,
                         allowFullTier: folderFull,
-                        steadyParamsByVal: outfitSteadyByVal);
+                        steadyParamsByVal: outfitSteadyByVal,
+                        sharedBsKeys: sharedBsKeys);
                 }
                 else
                 {
@@ -1759,8 +1939,9 @@ namespace VrcRadialMenuStudio
                         }
                         return set.Count > 0 ? set : null;
                     }
+                    bool outfitUnconditionalZeroFb = fallbackOutfitVal > 0 && (outfitFloatSiblings == null || outfitFloatSiblings.Count == 0);
                     var noneClip = CreateOrReplaceClip($"{clipsFolder}/Outfit_{safeFolder}_None.anim",
-                        BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_None", fbNode?.targetObjects, allFolderObjects, fbNode?.blendShapeRules, allFolderBs, CollectOutfitForceOff(fbNode)));
+                        BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_None", fbNode?.targetObjects, allFolderObjects, outfitUnconditionalZeroFb ? fbNode?.blendShapeRules : null, allFolderBs, CollectOutfitForceOff(fbNode), sharedBsKeys));
                     var outfitClips = new List<(int val, string stateName, AnimationClip clip)>();
                     for (int i = 0; i < outfits.Count; i++)
                     {
@@ -1771,13 +1952,26 @@ namespace VrcRadialMenuStudio
                         if (clip == null)
                         {
                             clip = CreateOrReplaceClip($"{clipsFolder}/Outfit_{safeFolder}_{val}_{safeOutfit}.anim",
-                                BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_{val}_{safeOutfit}", o.targetObjects, allFolderObjects, o.blendShapeRules, allFolderBs, CollectOutfitForceOff(o)));
+                                BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_{val}_{safeOutfit}", o.targetObjects, allFolderObjects, o.blendShapeRules, allFolderBs, CollectOutfitForceOff(o), sharedBsKeys));
                         }
                         outfitClips.Add((val, $"Outfit_{val}_{safeOutfit}", clip));
                         builtMenuControls[o] = (o.title, 102, outfitParam, null, val, o.customIcon, null);
                         summary.itemsBuilt++;
                     }
                     AddOutfitRadioIntLayer(fxCtrl, addedLayers++, outfitParam, defaultOutfitIdx, noneClip, outfitClips, outfitTurnOffParams: outfitTurnOffParams, steadyParamsByVal: outfitSteadyByVal, fallbackVal: fallbackOutfitVal);
+                }
+
+                for (int i = 0; i < outfits.Count; i++)
+                {
+                    var o = outfits[i];
+                    if (o != null && o.enablePhysBoneTrigger && !string.IsNullOrEmpty(o.physBoneParameter))
+                    {
+                        string stretchParam = o.physBoneParameter.EndsWith("_Stretch", StringComparison.OrdinalIgnoreCase)
+                            ? o.physBoneParameter
+                            : o.physBoneParameter + "_Stretch";
+                        AddPhysBoneIntTriggerLayer(fxCtrl, outfitParam, i + 1, stretchParam, emptyClip);
+                        addedLayers++;
+                    }
                 }
 
                 if (fallbackOutfitVal > 0)
@@ -3423,6 +3617,7 @@ namespace VrcRadialMenuStudio
                             inverseCondition = c.inverseCondition,
                             dissolveEnableParticles = c.dissolveEnableParticles,
                             dissolveEnableLaser = c.dissolveEnableLaser,
+                            dissolveSeamOffset = c.dissolveSeamOffset,
                             customOnClipGuid = GetAssetGuid(c.customOnClip),
                             customOffClipGuid = GetAssetGuid(c.customOffClip),
                             radialControlMode = (int)c.radialControlMode,
@@ -3938,6 +4133,7 @@ namespace VrcRadialMenuStudio
                         : RadialDissolveTier.Full;
                 c.dissolveEnableParticles = matched.dissolveEnableParticles;
                 c.dissolveEnableLaser = matched.dissolveEnableLaser;
+                c.dissolveSeamOffset = matched.dissolveSeamOffset;
                 c.inverseCondition = matched.inverseCondition;
                 c.outfitGroupParamName = matched.outfitGroupParamName ?? string.Empty;
                 c.outfitGroupValue = matched.outfitGroupValue;

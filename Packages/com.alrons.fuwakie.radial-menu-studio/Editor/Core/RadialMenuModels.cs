@@ -373,6 +373,7 @@ namespace VrcRadialMenuStudio
         public string dissolvePresetId = "builtin:fire_ash";
         public bool dissolveEnableParticles = true;
         public bool dissolveEnableLaser = false;
+        public float dissolveSeamOffset = 0.021f;
         public List<string> targetObjectPaths = new List<string>();
         public List<bool> targetObjectStates = new List<bool>();
         public bool inverseCondition = false;

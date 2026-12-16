@@ -2,6 +2,15 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.10] - 2026-12-16
+### Fixed
+- **Fixed shared BlendShapes being overwritten back to `0` on pooled/default outfits:** Moved the shared BlendShape baseline layer (`RadialSharedBS_Base`) strictly below all pooled, outfit-folder, and individual item layers, scanned all BlendShape owners uniformly (pools, items, outfit folders, toggle BlendShapes), and prevented inactive pool/outfit states from overwriting shared BlendShapes or leaking fallback BlendShapes when another sibling outfit is active.
+- **Synchronized dissolve cut-line speed and start position across swapping outfits:** Computed unified world-Y bounds across connected components of mutually swapping outfits (combining pools, Float MaterialSwap outfits, individual toggles, and Outfit Folders) so outgoing and incoming dissolve lines start at the exact same height and travel at the exact same speed without opening a gap at the start or converging/overtaking near the end.
+- **Enabled PhysBone pull triggers on pooled and outfit-folder items:** Added integer-parameter PhysBone pull trigger layer support so items grouped into dissolve pools or Outfit Folders properly respond to PhysBone stretch triggers.
+
+### Improved
+- **Exposed the Basic Dissolve Lite "Line Seam Offset" slider on individual items:** Made the cut-line seam offset slider (with a quick reset-to-default button) available on individual clothing/item slots as well as Outfit Folders, and persisted per-item seam offsets in the project manifest.
+
 ## [1.2.9] - 2026-12-16
 ### Fixed
 - **Fixed VRChat upload dropping the merged FX controller:** Prevented build-time dissolve Material Swap hooks from replacing `baseAnimationLayers[FX]` with unpersisted in-memory `AnimatorController`, `AnimationClip`, and `Material` instances during VRChat builds (which caused Unity's prefab exporter to serialize FX as `null` in the uploaded `.vrca` even though Play Mode / Gesture Manager worked normally). When no clips require modification, no controller clone is created at all; when swap clips are modified on a real build, all controller, clip, and material assets are persisted cleanly and cleaned up on postprocess.
