@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.5] - 2026-12-16
+### Fixed
+- **Crash-safe atomic menu & FX controller builds:** Studio no longer clears `VRCExpressionsMenu` assets or deletes the existing `VrcRadialStudio_FX.controller` at the beginning of a build; instead, it builds into a temporary controller and commits menu/FX updates atomically only after all materials, clips, and layers succeed, preventing failed builds from wiping configured menus.
+- **Automatic recovery of missing items from project manifest:** If a previously interrupted build left a Studio folder menu cleared in memory while the avatar's project manifest still contains the configured items, reopening or refreshing the menu now automatically restores those items (with all material variants, BlendShapes, and linking rules intact) so one click on **Save** rebuilds everything cleanly.
+
 ## [1.2.4] - 2026-12-16
 ### Fixed
 - **Prevented `MissingReferenceException` on Material Variants after restarting Unity:** Material variant entries now persist strictly by asset GUID instead of writing session-ephemeral Unity `instanceID` references into project manifests, and runtime material lookups verify native object liveness/type before accessing shader properties.

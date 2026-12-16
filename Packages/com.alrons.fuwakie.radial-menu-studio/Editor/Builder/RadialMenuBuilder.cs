@@ -502,20 +502,16 @@ namespace VrcRadialMenuStudio
             }
             AssignUniqueFolderMenuAssetsRecursive(rootMenu, menusFolder, string.Empty, usedMenuAssets, usedMenuPaths, parentMap, avatarParamsAsset);
 
-            // 2) Очищаем Studio-папки (Menus/Menu_*.asset) ПЕРЕД привязкой подпапок и кнопок,
-            //    чтобы переименованные кнопки не дублировались, а ссылки на вложенные подпапки НЕ стирались!
-            ClearStudioOwnedFolderMenusRecursive(rootMenu);
-
-            // 3) Теперь привязываем все подпапки к их родительским меню в правильной иерархии!
-            LinkSubMenuFoldersRecursive(rootMenu);
-            CleanAutoMaterialSwapControlsRecursive(rootMenu);
-
             CollectBuildTargetsRecursive(rootMenu, newItems, outfitFolders, newSliders, existingBsOverrides, resolveHiddenObjectsFunc, rootMenu, outfitFolderFloatNodes);
             AssignUniqueStudioParameterNames(rootMenu);
-            PruneStaleStudioControlsRecursive(rootMenu);
 
             if (newItems.Count == 0 && outfitFolders.Count == 0 && newSliders.Count == 0 && existingBsOverrides.Count == 0)
             {
+                ClearStudioOwnedFolderMenusRecursive(rootMenu);
+                LinkSubMenuFoldersRecursive(rootMenu);
+                CleanAutoMaterialSwapControlsRecursive(rootMenu);
+                PruneStaleStudioControlsRecursive(rootMenu);
+
                 var oldInstaller = avatarRoot.transform.Find("VrcRadialStudio_Installer");
                 if (oldInstaller != null) UnityEngine.Object.DestroyImmediate(oldInstaller.gameObject);
                 SyncIsolatedAvatarExpressionParameters(avatarRoot, avFolder, new List<(string name, string type, float defVal)>());
@@ -553,12 +549,17 @@ namespace VrcRadialMenuStudio
                     }
             SanitizeManagedPhysBonesAndAnimators(avatarRoot, allPhysBoneManaged);
 
-            // Создаём или пересобираем чистый VrcRadialStudio_FX.controller
+            // Создаём временный FX-контроллер и подменяем рабочий VrcRadialStudio_FX.controller только после успешной сборки,
+            // чтобы любая неожиданная ошибка сборки НИКОГДА не уничтожала уже работающий FX и меню!
             string ctrlPath = $"{avFolder}/VrcRadialStudio_FX.controller";
-            if (AssetDatabase.LoadAssetAtPath<AnimatorController>(ctrlPath) != null)
-                AssetDatabase.DeleteAsset(ctrlPath);
-            var fxCtrl = AnimatorController.CreateAnimatorControllerAtPath(ctrlPath);
+            string tempCtrlPath = $"{avFolder}/VrcRadialStudio_FX_Building.controller";
+            if (AssetDatabase.LoadAssetAtPath<AnimatorController>(tempCtrlPath) != null)
+                AssetDatabase.DeleteAsset(tempCtrlPath);
+            var fxCtrl = AnimatorController.CreateAnimatorControllerAtPath(tempCtrlPath);
             int addedLayers = 0;
+
+            try
+            {
 
             var emptyClip = CreateOrReplaceClip($"{clipsFolder}/VrcRadialStudio_Empty.anim", new AnimationClip { name = "VrcRadialStudio_Empty" });
 
@@ -1848,9 +1849,6 @@ namespace VrcRadialMenuStudio
                 summary.slidersBuilt++;
             }
 
-            // 2B. Записываем ВСЕ собранные кнопки в VRCExpressionsMenu строго в порядке слотов дерева (folder.children)
-            AppendBuiltControlsInTreeOrderRecursive(rootMenu, builtMenuControls, menusFolder, avatarParamsAsset);
-
             // 3. Неразрушающее редактирование УЖЕ существующих кнопок VRChat (Доп. объекты + BlendShapes + Скрывать пока надето, 0 новых бит!)
             foreach (var node in existingBsOverrides)
             {
@@ -1942,12 +1940,27 @@ namespace VrcRadialMenuStudio
                 AddBodyGuardLayer(fxCtrl, addedLayers++, bgSafe, spList, bgVisClip, bgHideClip);
             }
 
+            // 4C. Атомарная запись меню (только после успешной сборки всех материалов, клипов и FX-слоёв!)
+            ClearStudioOwnedFolderMenusRecursive(rootMenu);
+            LinkSubMenuFoldersRecursive(rootMenu);
+            CleanAutoMaterialSwapControlsRecursive(rootMenu);
+            PruneStaleStudioControlsRecursive(rootMenu);
+            AppendBuiltControlsInTreeOrderRecursive(rootMenu, builtMenuControls, menusFolder, avatarParamsAsset);
+
             // 5. Очищаем устаревшие клипы MatSwap, осиротевшие LiteMaterials и удалённые файлы подменю
             CleanupOrphanedMatSwapClips(clipsFolder, usedMatSwapClipPaths);
             CleanupOrphanedLiteMaterials(liteMatsFolder, fxCtrl, avatarRoot);
             CleanupOrphanedStudioMenuAssets(menusFolder, rootMenu);
 
             EditorUtility.SetDirty(fxCtrl);
+            AssetDatabase.SaveAssets();
+            if (AssetDatabase.LoadAssetAtPath<AnimatorController>(ctrlPath) != null)
+                AssetDatabase.DeleteAsset(ctrlPath);
+            string moveErr = AssetDatabase.MoveAsset(tempCtrlPath, ctrlPath);
+            if (!string.IsNullOrEmpty(moveErr))
+                Debug.LogWarning($"[Fuwakie Radial Menu] MoveAsset FX controller warning: {moveErr}");
+            fxCtrl = AssetDatabase.LoadAssetAtPath<AnimatorController>(ctrlPath) ?? fxCtrl;
+            if (fxCtrl != null) fxCtrl.name = "VrcRadialStudio_FX";
 
             // Создаём VrcRadialStudio_Params.asset, синхронизируем параметры на VRCAvatarDescriptor, сохраняем манифест проекта и ставим на аватар
             var paramsAsset = BuildVrcParamsAsset($"{avFolder}/VrcRadialStudio_Params.asset", paramDefs);
@@ -1959,6 +1972,13 @@ namespace VrcRadialMenuStudio
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
             return summary;
+            }
+            catch
+            {
+                if (AssetDatabase.LoadAssetAtPath<AnimatorController>(tempCtrlPath) != null)
+                    AssetDatabase.DeleteAsset(tempCtrlPath);
+                throw;
+            }
         }
 
         private static void AppendBuiltControlsInTreeOrderRecursive(
@@ -3873,6 +3893,198 @@ namespace VrcRadialMenuStudio
             }
 
             var studioFx = AssetDatabase.LoadAssetAtPath<AnimatorController>($"{avFolder}/VrcRadialStudio_FX.controller");
+            var matchedRecords = new HashSet<RadialSavedItemRecord>();
+
+            void ApplySavedItemRecordToNode(RadialMenuNode c, RadialSavedItemRecord matched, bool markSaved, ref bool hasAnyOutfitChild)
+            {
+                c.slotKind = (RadialSlotKind)matched.slotKind;
+                c.isExistingVrc = c.slotKind == RadialSlotKind.ExistingVrcControl;
+                c.isSaved = markSaved;
+                if (!c.isExistingVrc && !string.IsNullOrEmpty(matched.paramName) &&
+                    !matched.paramName.StartsWith("RadialOutfit_", StringComparison.Ordinal) &&
+                    !matched.paramName.StartsWith("RadialPool_", StringComparison.Ordinal))
+                {
+                    c.resolvedParamName = matched.paramName;
+                }
+                c.defaultActiveAtSpawn = matched.defaultActiveAtSpawn;
+                c.isDefaultFallbackInFolder = matched.isDefaultFallbackInFolder;
+                c.transitionMode = (RadialTransitionMode)matched.transitionMode;
+                c.dissolvePresetId = string.IsNullOrEmpty(matched.dissolvePresetId) ? "builtin:fire_ash" : matched.dissolvePresetId;
+                if (matched.dissolveTier != 0)
+                    c.dissolveTier = (RadialDissolveTier)matched.dissolveTier;
+                else if (c.transitionMode == RadialTransitionMode.Dissolve)
+                    c.dissolveTier = (string.IsNullOrEmpty(matched.dissolvePresetId) || string.Equals(matched.dissolvePresetId, "builtin:lite_white", StringComparison.OrdinalIgnoreCase))
+                        ? RadialDissolveTier.Lite
+                        : RadialDissolveTier.Full;
+                c.dissolveEnableParticles = matched.dissolveEnableParticles;
+                c.dissolveEnableLaser = matched.dissolveEnableLaser;
+                c.inverseCondition = matched.inverseCondition;
+                c.outfitGroupParamName = matched.outfitGroupParamName ?? string.Empty;
+                c.outfitGroupValue = matched.outfitGroupValue;
+                c.customOnClip = LoadAssetByGuid<AnimationClip>(matched.customOnClipGuid);
+                c.customOffClip = LoadAssetByGuid<AnimationClip>(matched.customOffClipGuid);
+
+                c.targetObjects = new List<GameObject>();
+                c.targetObjectStates = new List<bool>();
+                if (matched.targetObjectPaths != null)
+                {
+                    for (int oi = 0; oi < matched.targetObjectPaths.Count; oi++)
+                    {
+                        var go = ResolveRelPath(avatarRoot, matched.targetObjectPaths[oi]);
+                        if (go != null && !c.targetObjects.Contains(go))
+                        {
+                            c.targetObjects.Add(go);
+                            bool st = (matched.targetObjectStates != null && oi < matched.targetObjectStates.Count)
+                                ? matched.targetObjectStates[oi]
+                                : true;
+                            c.targetObjectStates.Add(st);
+                        }
+                    }
+                }
+
+                c.hideWhileActiveExtraObjects = new List<GameObject>();
+                if (matched.hideWhileActiveObjectPaths != null)
+                {
+                    foreach (var rp in matched.hideWhileActiveObjectPaths)
+                    {
+                        var go = ResolveRelPath(avatarRoot, rp);
+                        if (go != null && !c.hideWhileActiveExtraObjects.Contains(go)) c.hideWhileActiveExtraObjects.Add(go);
+                    }
+                }
+
+                c.defaultIgnoreMenuNodes = new List<RadialMenuNode>();
+                c.defaultIgnoreNodeKeys = matched.defaultIgnoreNodeKeys != null
+                    ? new List<string>(matched.defaultIgnoreNodeKeys.Where(k => !string.IsNullOrEmpty(k)))
+                    : new List<string>();
+                c.defaultIgnoreExtraObjects = new List<GameObject>();
+                if (matched.defaultIgnoreObjectPaths != null)
+                {
+                    foreach (var rp in matched.defaultIgnoreObjectPaths)
+                    {
+                        var go = ResolveRelPath(avatarRoot, rp);
+                        if (go != null && !c.defaultIgnoreExtraObjects.Contains(go)) c.defaultIgnoreExtraObjects.Add(go);
+                    }
+                }
+
+                c.disabledNativeObjects = new List<GameObject>();
+                if (matched.disabledNativeObjectPaths != null)
+                {
+                    foreach (var rp in matched.disabledNativeObjectPaths)
+                    {
+                        var go = ResolveRelPath(avatarRoot, rp);
+                        if (go != null && !c.disabledNativeObjects.Contains(go)) c.disabledNativeObjects.Add(go);
+                    }
+                }
+
+                c.bodyGuardHiddenObjects = new List<GameObject>();
+                if (matched.bodyGuardHiddenObjectPaths != null)
+                {
+                    foreach (var rp in matched.bodyGuardHiddenObjectPaths)
+                    {
+                        var go = ResolveRelPath(avatarRoot, rp);
+                        if (go != null && !c.bodyGuardHiddenObjects.Contains(go)) c.bodyGuardHiddenObjects.Add(go);
+                    }
+                }
+
+                c.blendShapeRules = new List<RadialBlendShapeRule>();
+                if (matched.blendShapeRules != null)
+                {
+                    foreach (var br in matched.blendShapeRules)
+                    {
+                        var go = ResolveRelPath(avatarRoot, br.rendererPath);
+                        c.blendShapeRules.Add(new RadialBlendShapeRule
+                        {
+                            targetRenderer = go != null ? go.GetComponent<SkinnedMeshRenderer>() : null,
+                            targetRendererPath = br.rendererPath,
+                            blendShapeName = br.blendShapeName,
+                            valueWhenOn = br.valueWhenOn,
+                            valueWhenOff = br.valueWhenOff
+                        });
+                    }
+                }
+
+                if (c.slotKind == RadialSlotKind.BlendShapeSlider)
+                {
+                    c.radialControlMode = (RadialBlendShapeControlMode)matched.radialControlMode;
+                    var rGo = ResolveRelPath(avatarRoot, matched.radialRendererPath);
+                    c.radialBlendShapeRenderer = rGo != null ? rGo.GetComponent<SkinnedMeshRenderer>() : null;
+                    c.radialBlendShapeName = matched.radialBlendShapeName ?? string.Empty;
+                    c.radialMinValue = matched.radialMinValue;
+                    c.radialMaxValue = matched.radialMaxValue;
+                    c.radialDefault01 = matched.radialDefault01;
+                }
+
+                c.turnOffWhenActiveMenuNodes = new List<RadialMenuNode>();
+                c.turnOffWhenActiveNodeKeys = matched.turnOffWhenActiveNodeKeys != null
+                    ? new List<string>(matched.turnOffWhenActiveNodeKeys.Where(k => !string.IsNullOrEmpty(k)))
+                    : new List<string>();
+
+                c.enableWhileActiveMenuNodes = new List<RadialMenuNode>();
+                c.enableWhileActiveNodeKeys = matched.enableWhileActiveNodeKeys != null
+                    ? new List<string>(matched.enableWhileActiveNodeKeys.Where(k => !string.IsNullOrEmpty(k)))
+                    : new List<string>();
+                c.enableWhileActiveExtraObjects = new List<GameObject>();
+                if (matched.enableWhileActiveObjectPaths != null)
+                {
+                    foreach (var rp in matched.enableWhileActiveObjectPaths)
+                    {
+                        var go = ResolveRelPath(avatarRoot, rp);
+                        if (go != null && !c.enableWhileActiveExtraObjects.Contains(go)) c.enableWhileActiveExtraObjects.Add(go);
+                    }
+                }
+
+                c.materialSwapMenuName = matched.materialSwapMenuName ?? string.Empty;
+                c.baseMaterialSnapshot = new List<RadialMaterialSlotEntry>();
+                if (matched.baseMaterialSnapshot != null)
+                {
+                    foreach (var be in matched.baseMaterialSnapshot)
+                    {
+                        if (be == null || string.IsNullOrEmpty(be.rendererPath)) continue;
+                        Material m = ResolveValidMaterial(be.material, be.materialGuid, ignoreCandidate: true);
+                        c.baseMaterialSnapshot.Add(new RadialMaterialSlotEntry
+                        {
+                            rendererPath = be.rendererPath,
+                            rendererTypeName = be.rendererTypeName,
+                            slotIndex = be.slotIndex,
+                            material = m,
+                            materialGuid = !string.IsNullOrEmpty(be.materialGuid) ? be.materialGuid : GetAssetGuid(m)
+                        });
+                    }
+                }
+                c.materialVariants = new List<RadialMaterialVariant>();
+                if (matched.materialVariants != null)
+                {
+                    foreach (var mv in matched.materialVariants)
+                    {
+                        if (mv == null) continue;
+                        var hydratedVar = new RadialMaterialVariant { name = mv.name ?? "Variant" };
+                        if (mv.entries != null)
+                        {
+                            foreach (var ve in mv.entries)
+                            {
+                                if (ve == null || string.IsNullOrEmpty(ve.rendererPath)) continue;
+                                Material m = ResolveValidMaterial(ve.material, ve.materialGuid, ignoreCandidate: true);
+                                hydratedVar.entries.Add(new RadialMaterialSlotEntry
+                                {
+                                    rendererPath = ve.rendererPath,
+                                    rendererTypeName = ve.rendererTypeName,
+                                    slotIndex = ve.slotIndex,
+                                    material = m,
+                                    materialGuid = !string.IsNullOrEmpty(ve.materialGuid) ? ve.materialGuid : GetAssetGuid(m)
+                                });
+                            }
+                        }
+                        c.materialVariants.Add(hydratedVar);
+                    }
+                }
+
+                c.enablePhysBoneTrigger = matched.enablePhysBoneTrigger;
+                c.physBoneTargetObject = ResolveRelPath(avatarRoot, matched.physBoneObjectPath);
+                c.physBoneParameter = matched.physBoneParameter ?? string.Empty;
+
+                if (!string.IsNullOrEmpty(c.outfitGroupParamName) && c.outfitGroupParamName.StartsWith("RadialOutfit_", StringComparison.Ordinal))
+                    hasAnyOutfitChild = true;
+            }
 
             void Walk(RadialMenuNode folder)
             {
@@ -3932,192 +4144,8 @@ namespace VrcRadialMenuStudio
 
                     if (matched != null)
                     {
-                        c.slotKind = (RadialSlotKind)matched.slotKind;
-                        c.isExistingVrc = c.slotKind == RadialSlotKind.ExistingVrcControl;
-                        c.isSaved = true;
-                        if (!c.isExistingVrc && !string.IsNullOrEmpty(matched.paramName) &&
-                            !matched.paramName.StartsWith("RadialOutfit_", StringComparison.Ordinal) &&
-                            !matched.paramName.StartsWith("RadialPool_", StringComparison.Ordinal))
-                        {
-                            c.resolvedParamName = matched.paramName;
-                        }
-                        c.defaultActiveAtSpawn = matched.defaultActiveAtSpawn;
-                        c.isDefaultFallbackInFolder = matched.isDefaultFallbackInFolder;
-                        c.transitionMode = (RadialTransitionMode)matched.transitionMode;
-                        c.dissolvePresetId = string.IsNullOrEmpty(matched.dissolvePresetId) ? "builtin:fire_ash" : matched.dissolvePresetId;
-                        if (matched.dissolveTier != 0)
-                            c.dissolveTier = (RadialDissolveTier)matched.dissolveTier;
-                        else if (c.transitionMode == RadialTransitionMode.Dissolve)
-                            c.dissolveTier = (string.IsNullOrEmpty(matched.dissolvePresetId) || string.Equals(matched.dissolvePresetId, "builtin:lite_white", StringComparison.OrdinalIgnoreCase))
-                                ? RadialDissolveTier.Lite
-                                : RadialDissolveTier.Full;
-                        c.dissolveEnableParticles = matched.dissolveEnableParticles;
-                        c.dissolveEnableLaser = matched.dissolveEnableLaser;
-                        c.inverseCondition = matched.inverseCondition;
-                        c.outfitGroupParamName = matched.outfitGroupParamName ?? string.Empty;
-                        c.outfitGroupValue = matched.outfitGroupValue;
-                        c.customOnClip = LoadAssetByGuid<AnimationClip>(matched.customOnClipGuid);
-                        c.customOffClip = LoadAssetByGuid<AnimationClip>(matched.customOffClipGuid);
-
-                        c.targetObjects = new List<GameObject>();
-                        c.targetObjectStates = new List<bool>();
-                        if (matched.targetObjectPaths != null)
-                        {
-                            for (int oi = 0; oi < matched.targetObjectPaths.Count; oi++)
-                            {
-                                var go = ResolveRelPath(avatarRoot, matched.targetObjectPaths[oi]);
-                                if (go != null && !c.targetObjects.Contains(go))
-                                {
-                                    c.targetObjects.Add(go);
-                                    bool st = (matched.targetObjectStates != null && oi < matched.targetObjectStates.Count)
-                                        ? matched.targetObjectStates[oi]
-                                        : true;
-                                    c.targetObjectStates.Add(st);
-                                }
-                            }
-                        }
-
-                        c.hideWhileActiveExtraObjects = new List<GameObject>();
-                        if (matched.hideWhileActiveObjectPaths != null)
-                        {
-                            foreach (var rp in matched.hideWhileActiveObjectPaths)
-                            {
-                                var go = ResolveRelPath(avatarRoot, rp);
-                                if (go != null && !c.hideWhileActiveExtraObjects.Contains(go)) c.hideWhileActiveExtraObjects.Add(go);
-                            }
-                        }
-
-                        c.defaultIgnoreMenuNodes = new List<RadialMenuNode>();
-                        c.defaultIgnoreNodeKeys = matched.defaultIgnoreNodeKeys != null
-                            ? new List<string>(matched.defaultIgnoreNodeKeys.Where(k => !string.IsNullOrEmpty(k)))
-                            : new List<string>();
-                        c.defaultIgnoreExtraObjects = new List<GameObject>();
-                        if (matched.defaultIgnoreObjectPaths != null)
-                        {
-                            foreach (var rp in matched.defaultIgnoreObjectPaths)
-                            {
-                                var go = ResolveRelPath(avatarRoot, rp);
-                                if (go != null && !c.defaultIgnoreExtraObjects.Contains(go)) c.defaultIgnoreExtraObjects.Add(go);
-                            }
-                        }
-
-                        c.disabledNativeObjects = new List<GameObject>();
-                        if (matched.disabledNativeObjectPaths != null)
-                        {
-                            foreach (var rp in matched.disabledNativeObjectPaths)
-                            {
-                                var go = ResolveRelPath(avatarRoot, rp);
-                                if (go != null && !c.disabledNativeObjects.Contains(go)) c.disabledNativeObjects.Add(go);
-                            }
-                        }
-
-                        c.bodyGuardHiddenObjects = new List<GameObject>();
-                        if (matched.bodyGuardHiddenObjectPaths != null)
-                        {
-                            foreach (var rp in matched.bodyGuardHiddenObjectPaths)
-                            {
-                                var go = ResolveRelPath(avatarRoot, rp);
-                                if (go != null && !c.bodyGuardHiddenObjects.Contains(go)) c.bodyGuardHiddenObjects.Add(go);
-                            }
-                        }
-
-                        c.blendShapeRules = new List<RadialBlendShapeRule>();
-                        if (matched.blendShapeRules != null)
-                        {
-                            foreach (var br in matched.blendShapeRules)
-                            {
-                                var go = ResolveRelPath(avatarRoot, br.rendererPath);
-                                c.blendShapeRules.Add(new RadialBlendShapeRule
-                                {
-                                    targetRenderer = go != null ? go.GetComponent<SkinnedMeshRenderer>() : null,
-                                    targetRendererPath = br.rendererPath,
-                                    blendShapeName = br.blendShapeName,
-                                    valueWhenOn = br.valueWhenOn,
-                                    valueWhenOff = br.valueWhenOff
-                                });
-                            }
-                        }
-
-                        if (c.slotKind == RadialSlotKind.BlendShapeSlider)
-                        {
-                            c.radialControlMode = (RadialBlendShapeControlMode)matched.radialControlMode;
-                            var rGo = ResolveRelPath(avatarRoot, matched.radialRendererPath);
-                            c.radialBlendShapeRenderer = rGo != null ? rGo.GetComponent<SkinnedMeshRenderer>() : null;
-                            c.radialBlendShapeName = matched.radialBlendShapeName ?? string.Empty;
-                            c.radialMinValue = matched.radialMinValue;
-                            c.radialMaxValue = matched.radialMaxValue;
-                            c.radialDefault01 = matched.radialDefault01;
-                        }
-
-                        c.turnOffWhenActiveMenuNodes = new List<RadialMenuNode>();
-                        c.turnOffWhenActiveNodeKeys = matched.turnOffWhenActiveNodeKeys != null
-                            ? new List<string>(matched.turnOffWhenActiveNodeKeys.Where(k => !string.IsNullOrEmpty(k)))
-                            : new List<string>();
-
-                        c.enableWhileActiveMenuNodes = new List<RadialMenuNode>();
-                        c.enableWhileActiveNodeKeys = matched.enableWhileActiveNodeKeys != null
-                            ? new List<string>(matched.enableWhileActiveNodeKeys.Where(k => !string.IsNullOrEmpty(k)))
-                            : new List<string>();
-                        c.enableWhileActiveExtraObjects = new List<GameObject>();
-                        if (matched.enableWhileActiveObjectPaths != null)
-                        {
-                            foreach (var rp in matched.enableWhileActiveObjectPaths)
-                            {
-                                var go = ResolveRelPath(avatarRoot, rp);
-                                if (go != null && !c.enableWhileActiveExtraObjects.Contains(go)) c.enableWhileActiveExtraObjects.Add(go);
-                            }
-                        }
-
-                        c.materialSwapMenuName = matched.materialSwapMenuName ?? string.Empty;
-                        c.baseMaterialSnapshot = new List<RadialMaterialSlotEntry>();
-                        if (matched.baseMaterialSnapshot != null)
-                        {
-                            foreach (var be in matched.baseMaterialSnapshot)
-                            {
-                                if (be == null || string.IsNullOrEmpty(be.rendererPath)) continue;
-                                Material m = ResolveValidMaterial(be.material, be.materialGuid, ignoreCandidate: true);
-                                c.baseMaterialSnapshot.Add(new RadialMaterialSlotEntry
-                                {
-                                    rendererPath = be.rendererPath,
-                                    rendererTypeName = be.rendererTypeName,
-                                    slotIndex = be.slotIndex,
-                                    material = m,
-                                    materialGuid = !string.IsNullOrEmpty(be.materialGuid) ? be.materialGuid : GetAssetGuid(m)
-                                });
-                            }
-                        }
-                        c.materialVariants = new List<RadialMaterialVariant>();
-                        if (matched.materialVariants != null)
-                        {
-                            foreach (var mv in matched.materialVariants)
-                            {
-                                if (mv == null) continue;
-                                var hydratedVar = new RadialMaterialVariant { name = mv.name ?? "Variant" };
-                                if (mv.entries != null)
-                                {
-                                    foreach (var ve in mv.entries)
-                                    {
-                                        if (ve == null || string.IsNullOrEmpty(ve.rendererPath)) continue;
-                                        Material m = ResolveValidMaterial(ve.material, ve.materialGuid, ignoreCandidate: true);
-                                        hydratedVar.entries.Add(new RadialMaterialSlotEntry
-                                        {
-                                            rendererPath = ve.rendererPath,
-                                            rendererTypeName = ve.rendererTypeName,
-                                            slotIndex = ve.slotIndex,
-                                            material = m,
-                                            materialGuid = !string.IsNullOrEmpty(ve.materialGuid) ? ve.materialGuid : GetAssetGuid(m)
-                                        });
-                                    }
-                                }
-                                c.materialVariants.Add(hydratedVar);
-                            }
-                        }
-
-                        c.enablePhysBoneTrigger = matched.enablePhysBoneTrigger;
-                        c.physBoneTargetObject = ResolveRelPath(avatarRoot, matched.physBoneObjectPath);
-                        c.physBoneParameter = matched.physBoneParameter ?? string.Empty;
-
-                        if (!string.IsNullOrEmpty(c.outfitGroupParamName) && c.outfitGroupParamName.StartsWith("RadialOutfit_", StringComparison.Ordinal)) hasAnyOutfitChild = true;
+                        matchedRecords.Add(matched);
+                        ApplySavedItemRecordToNode(c, matched, markSaved: true, ref hasAnyOutfitChild);
                         continue;
                     }
 
@@ -4144,6 +4172,44 @@ namespace VrcRadialMenuStudio
 
                         if (studioFx != null && !isBs)
                             RecoverTargetObjectsFromStudioFx(avatarRoot, studioFx, pName, cVal, c);
+                    }
+                }
+
+                // Авто-восстановление потерянных Studio-пунктов из VrcRadialStudio_Project.json
+                // (например, если ассет меню в памяти был очищен прерванной сборкой до сохранения).
+                if (manifest != null && manifest.items != null && !string.IsNullOrEmpty(folderGuid))
+                {
+                    foreach (var rec in manifest.items)
+                    {
+                        if (rec == null || matchedRecords.Contains(rec)) continue;
+                        if (!string.Equals(rec.parentMenuAssetGuid, folderGuid, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (rec.slotKind != (int)RadialSlotKind.ItemOrOutfit && rec.slotKind != (int)RadialSlotKind.BlendShapeSlider) continue;
+
+                        bool alreadyExists = folder.children.Any(x =>
+                            x != null && !x.IsFolder &&
+                            string.Equals(x.ActiveParameterName, rec.paramName, StringComparison.Ordinal) &&
+                            Mathf.Approximately(
+                                x.slotKind == RadialSlotKind.ExistingVrcControl
+                                    ? x.nativeControlValue
+                                    : (!string.IsNullOrEmpty(x.outfitGroupParamName) ? x.outfitGroupValue : 1f),
+                                rec.controlValue));
+                        if (alreadyExists) continue;
+
+                        var recovered = new RadialMenuNode
+                        {
+                            title = string.IsNullOrWhiteSpace(rec.title) ? (rec.paramName ?? "Item") : rec.title,
+                            nativeParamName = rec.paramName ?? string.Empty,
+                            nativeControlValue = rec.controlValue
+                        };
+                        ApplySavedItemRecordToNode(recovered, rec, markSaved: false, ref hasAnyOutfitChild);
+                        recovered.nativeControlType =
+                            (recovered.HasMaterialVariants ||
+                             (recovered.slotKind == RadialSlotKind.BlendShapeSlider && recovered.radialControlMode == RadialBlendShapeControlMode.RadialSlider))
+                                ? 203
+                                : 102;
+                        matchedRecords.Add(rec);
+                        folder.EnsureChildren();
+                        folder.children.Add(recovered);
                     }
                 }
 
