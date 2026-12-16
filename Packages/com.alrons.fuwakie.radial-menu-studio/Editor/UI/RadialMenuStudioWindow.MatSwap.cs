@@ -399,7 +399,7 @@ namespace VrcRadialMenuStudio
                     if (go == null) continue;
                     foreach (var r in go.GetComponentsInChildren<Renderer>(true))
                     {
-                        if (r?.sharedMaterials == null) continue;
+                        if (r == null || r.sharedMaterials == null) continue;
                         foreach (var m in r.sharedMaterials)
                             CollectMaterialTexturePaths(m, set);
                     }
@@ -429,7 +429,7 @@ namespace VrcRadialMenuStudio
             {
                 foreach (var r in avatarRoot.GetComponentsInChildren<Renderer>(true))
                 {
-                    if (r?.sharedMaterials == null) continue;
+                    if (r == null || r.sharedMaterials == null) continue;
                     foreach (var m in r.sharedMaterials)
                         CollectMaterialTexturePaths(m, set);
                 }
@@ -845,7 +845,7 @@ namespace VrcRadialMenuStudio
                 {
                     foreach (var r in tr.GetComponentsInChildren<Renderer>(true))
                     {
-                        if (r?.sharedMaterials == null) continue;
+                        if (r == null || r.sharedMaterials == null) continue;
                         foreach (var m in r.sharedMaterials)
                             CollectMaterialTexturePaths(m, paths);
                     }
@@ -895,7 +895,7 @@ namespace VrcRadialMenuStudio
                     {
                         foreach (var r in prefab.GetComponentsInChildren<Renderer>(true))
                         {
-                            if (r?.sharedMaterials == null) continue;
+                            if (r == null || r.sharedMaterials == null) continue;
                             foreach (var m in r.sharedMaterials)
                                 CollectMaterialTexturePaths(m, paths);
                         }

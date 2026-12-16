@@ -2639,7 +2639,8 @@ namespace VrcRadialMenuStudio
             string refPath = objProp.FindPropertyRelative("referencePath")?.stringValue;
             if (string.IsNullOrEmpty(refPath)) return null;
             if (refPath == "$$$AVATAR_ROOT$$$") return root;
-            return root.transform.Find(refPath)?.gameObject;
+            Transform foundTf = root.transform.Find(refPath);
+            return foundTf != null ? foundTf.gameObject : null;
         }
 
         private void CollectExternalBlendShapesFromScope(

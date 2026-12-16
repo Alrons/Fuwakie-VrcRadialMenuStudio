@@ -1044,17 +1044,20 @@ namespace VrcRadialMenuStudio
                                 }
                                 tempMesh.Clear();
                             }
-                            else if (r.GetComponent<MeshFilter>()?.sharedMesh != null)
+                            else if (r is MeshRenderer && r.TryGetComponent<MeshFilter>(out var mf) && mf != null && mf.sharedMesh != null)
                             {
-                                var verts = r.GetComponent<MeshFilter>().sharedMesh.vertices;
-                                Matrix4x4 l2w = r.transform.localToWorldMatrix;
-                                int step = Math.Max(1, verts.Length / 800);
-                                for (int i = 0; i < verts.Length; i += step)
+                                var verts = mf.sharedMesh.vertices;
+                                if (verts != null && verts.Length > 0)
                                 {
-                                    float y = l2w.MultiplyPoint3x4(verts[i]).y;
-                                    if (y < minY) minY = y;
-                                    if (y > maxY) maxY = y;
-                                    samples++;
+                                    Matrix4x4 l2w = r.transform.localToWorldMatrix;
+                                    int step = Math.Max(1, verts.Length / 800);
+                                    for (int i = 0; i < verts.Length; i += step)
+                                    {
+                                        float y = l2w.MultiplyPoint3x4(verts[i]).y;
+                                        if (y < minY) minY = y;
+                                        if (y > maxY) maxY = y;
+                                        samples++;
+                                    }
                                 }
                             }
                         }

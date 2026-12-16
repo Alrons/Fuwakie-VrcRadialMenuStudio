@@ -1020,9 +1020,9 @@ namespace VrcRadialMenuStudio
                         }
                     }
                 }
-                else if (r.GetComponent<MeshFilter>()?.sharedMesh != null)
+                else if (r is MeshRenderer && r.TryGetComponent<MeshFilter>(out var mf) && mf != null && mf.sharedMesh != null)
                 {
-                    var mesh = r.GetComponent<MeshFilter>().sharedMesh;
+                    var mesh = mf.sharedMesh;
                     var verts = mesh.vertices;
                     Matrix4x4 l2w = r.transform.localToWorldMatrix;
                     if (verts != null && verts.Length > 0)
@@ -1398,6 +1398,8 @@ namespace VrcRadialMenuStudio
             foreach (var r in go.GetComponentsInChildren<Renderer>(true))
             {
                 if (r == null || r.sharedMaterials == null) continue;
+                if (r is SkinnedMeshRenderer emptySmr && emptySmr.sharedMesh == null) continue;
+                if (r is MeshRenderer && (!r.TryGetComponent<MeshFilter>(out var checkMf) || checkMf == null || checkMf.sharedMesh == null)) continue;
                 string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot.transform);
                 bool isNativeFxControlled = nativeFxEnabledPaths != null && nativeFxEnabledPaths.Contains(rPath);
                 bool allowEnabledCurve = r.enabled && !isNativeFxControlled;

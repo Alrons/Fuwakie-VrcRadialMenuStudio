@@ -869,7 +869,7 @@ namespace VrcRadialMenuStudio
             {
                 foreach (var r in avatarRoot.GetComponentsInChildren<Renderer>(true))
                 {
-                    if (r?.sharedMaterials == null) continue;
+                    if (r == null || r.sharedMaterials == null) continue;
                     foreach (var m in r.sharedMaterials)
                     {
                         if (m == null) continue;

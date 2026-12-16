@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.1] - 2026-12-16
+### Fixed
+- **Save / Build crash (`MissingComponentException: There is no 'MeshFilter'`) on meshless renderers:** Fixed unsafe null-conditional `GetComponent<MeshFilter>()?.sharedMesh` checks during dissolve bounds computation that caused `Save` / `Build` to abort whenever a target object contained an empty `SkinnedMeshRenderer` (with no assigned mesh), a `MeshRenderer` without a `MeshFilter`, or non-mesh renderers such as `ParticleSystemRenderer`.
+- **Safe empty-renderer & destroyed-reference guards:** Meshless placeholder renderers are now skipped cleanly during dissolve clip generation, and remaining null-conditional checks on Unity objects in Material Variants and Inspector lookups now use explicit Unity null checks.
+
 ## [1.2.0] - 2026-12-15
 ### Added
 - **External BlendShape system detection (`ModularAvatarShapeChanger`, Avatar Optimizer `RemoveMeshByBlendShape`, and outfit-scoped `ModularAvatarMergeAnimator` FX clips):**
