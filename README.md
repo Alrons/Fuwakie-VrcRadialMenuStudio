@@ -28,7 +28,7 @@ Visual **VRChat Expressions Menu** editor & wardrobe/blendshape/material-variant
   - Instant Scene View color preview + automatic **PhysBone Stretch** cyclic switching.
 - **Built-in Basic Dissolve Lite (`lilToon` & `Poiyomi 8/9/10+`)**
   - Clean white-edge top-to-bottom dissolve for individual items, synchronized outfit folders (with seam offset), and modular BodyGuard handling (keeps base body meshes visible during 2s clothing dissolve transitions).
-  - Zero cross-package compile dependencies — works standalone, and automatically upgrades to custom dissolve presets, gradients, particles, and full-avatar dissolve when [Fuwakie lilToon](https://alrons.booth.pm/items/9195927) or [Fuwakie Poiyomi](https://alrons.booth.pm/items/9358357) is installed.
+  - Zero cross-package compile dependencies — works standalone, and automatically upgrades to custom dissolve presets, gradients, particles, and full-avatar dissolve when [Fuwakie (lilToon & Poiyomi)](https://alrons.booth.pm/items/9195927) is installed.
 - **Texture Quality Optimizer + Per-Object Exceptions**
   - Non-destructive resolution presets (`512`, `1024`, `2048`, `4096`) with **Crunch compression**, **Mip Streaming**, and **Kaiser** mipmap filtering.
   - Drag & Drop **Quality Exceptions** (e.g., keep face/hair at `2048` or `4096` without Crunch while compressing clothing/props).
@@ -111,8 +111,7 @@ Fuwakie-VrcRadialMenuStudio/
 ## Optional Full Dissolve Extensions (BOOTH)
 
 If you want custom dissolve styles, multi-color edge gradients, particle effects, and full-avatar dissolve:
-- **Fuwakie Poiyomi Dissolve:** https://alrons.booth.pm/items/9358357
-- **Fuwakie lilToon Dissolve:** https://alrons.booth.pm/items/9195927
+- **Fuwakie Dissolve (lilToon & Poiyomi):** https://alrons.booth.pm/items/9195927
 
 `VrcRadialMenuStudio` automatically detects either extension at runtime via reflection — no extra setup or recompilation fixes required.
 

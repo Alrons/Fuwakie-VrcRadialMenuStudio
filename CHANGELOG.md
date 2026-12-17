@@ -2,6 +2,10 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.13] - 2026-12-17
+### Changed
+- **Unified full-version BOOTH store link:** Updated all upgrade links and documentation references to point to the combined Fuwakie (lilToon & Poiyomi) BOOTH listing (`https://alrons.booth.pm/items/9195927`).
+
 ## [1.2.12] - 2026-12-16
 ### Fixed
 - **Menu scanner now detects VRCFury Toggle/Puppet/Modes features and nested Modular Avatar Menu Groups:** Expanded the root menu reader to recognize VRCFury `Toggle` (including radial sliders), `Puppet`, and `Modes` features as well as `ModularAvatarMenuGroup` and nested wrapper hierarchies under `ModularAvatarMenuInstaller`, ensuring all existing avatar controls appear accurately in the radial wheel.

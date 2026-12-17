@@ -66,8 +66,9 @@ namespace VrcRadialMenuStudio
         public const float LiteDurationSeconds = 2.0f;
         public const int LiteMaxItems = 3;
         public const int LiteMaxOutfitFolders = 1;
-        public const string BoothPoiyomiUrl = "https://alrons.booth.pm/items/9358357";
-        public const string BoothLilToonUrl = "https://alrons.booth.pm/items/9195927";
+        public const string BoothFuwakieUrl = "https://alrons.booth.pm/items/9195927";
+        public const string BoothPoiyomiUrl = BoothFuwakieUrl;
+        public const string BoothLilToonUrl = BoothFuwakieUrl;
         public const string BoothShopUrl = "https://alrons.booth.pm/";
         public const string SharedPresetsAssetFolder = "Assets/Fuwakie/Presets";
 
@@ -377,7 +378,7 @@ namespace VrcRadialMenuStudio
             else if (family == RadialShaderFamily.Poiyomi)
                 Application.OpenURL(BoothPoiyomiUrl);
             else
-                Application.OpenURL(BoothShopUrl);
+                Application.OpenURL(BoothFuwakieUrl);
         }
 
         private static bool TryInvokeStaticMethodWithArgs(string typeFullName, string methodName, object[] args)
