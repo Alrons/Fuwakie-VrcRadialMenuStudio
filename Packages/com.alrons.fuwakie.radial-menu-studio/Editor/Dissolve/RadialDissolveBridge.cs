@@ -712,6 +712,16 @@ namespace VrcRadialMenuStudio
             public List<string> multiOutfitSlotPaths = new List<string>();
             public List<string> targetObjectPaths = new List<string>();
             public List<string> swapObjectBPaths = new List<string>();
+            [NonSerialized] public string folderPath;
+            [NonSerialized] public bool isPoiyomi;
+        }
+
+        public class ExternalFuwakieConflictInfo
+        {
+            public string effectName;
+            public string folderPath;
+            public bool isPoiyomi;
+            public List<string> overlappingObjectNames = new List<string>();
         }
 
         private static List<ExternalFuwakieManifestDto> ScanActiveFuwakieItemManifests(GameObject avatarRoot)
@@ -724,42 +734,63 @@ namespace VrcRadialMenuStudio
             foreach (Transform ch in avatarRoot.transform)
             {
                 if (ch == null) continue;
-                if (ch.name.StartsWith("PoiDissolve_VRCFury", StringComparison.Ordinal) ||
-                    (ch.name.StartsWith("PoiDissolveVFX_", StringComparison.Ordinal) && !ch.name.StartsWith("PoiDissolveVFX_Rad_", StringComparison.Ordinal)))
+                string n = ch.name;
+                if (string.Equals(n, "PoiDissolve_MA_Installer", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(n, "PoiDissolve_VRCFury_Installer", StringComparison.OrdinalIgnoreCase) ||
+                    n.StartsWith("PoiDissolve_MA_", StringComparison.OrdinalIgnoreCase) ||
+                    n.StartsWith("PoiDissolve_VRCFury", StringComparison.OrdinalIgnoreCase) ||
+                    (n.StartsWith("PoiDissolveVFX_", StringComparison.OrdinalIgnoreCase) && !n.StartsWith("PoiDissolveVFX_Rad_", StringComparison.OrdinalIgnoreCase)))
                     hasPoiInstaller = true;
-                if (ch.name.StartsWith("AvatarDissolve_VRCFury", StringComparison.Ordinal) ||
-                    (ch.name.StartsWith("AvatarDissolveVFX_", StringComparison.Ordinal) && !ch.name.StartsWith("AvatarDissolveVFX_Rad_", StringComparison.Ordinal)))
+
+                if (string.Equals(n, "Dissolve_MA_Installer", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(n, "Dissolve_VRCFury_Installer", StringComparison.OrdinalIgnoreCase) ||
+                    n.StartsWith("Dissolve_MA_", StringComparison.OrdinalIgnoreCase) ||
+                    n.StartsWith("Dissolve_VRCFury", StringComparison.OrdinalIgnoreCase) ||
+                    n.StartsWith("AvatarDissolve_VRCFury", StringComparison.OrdinalIgnoreCase) ||
+                    (n.StartsWith("DissolveVFX_", StringComparison.OrdinalIgnoreCase) && !n.StartsWith("DissolveVFX_Rad_", StringComparison.OrdinalIgnoreCase)) ||
+                    (n.StartsWith("AvatarDissolveVFX_", StringComparison.OrdinalIgnoreCase) && !n.StartsWith("AvatarDissolveVFX_Rad_", StringComparison.OrdinalIgnoreCase)))
                     hasLilInstaller = true;
             }
             if (!hasPoiInstaller && !hasLilInstaller) return results;
 
             string safeAv = RadialRichTextUtility.SanitizeFileName(avatarRoot.name);
-            var candidateRoots = new List<string>();
-            if (hasPoiInstaller)
+            string altAv = System.Text.RegularExpressions.Regex.Replace(avatarRoot.name ?? string.Empty, @"[^a-zA-Z0-9_\-]+", "_").Trim('_');
+            var candidateRoots = new List<(string absDir, string baseRel, bool isPoi)>();
+
+            void AddAvatarHubItemsCandidates(string baseRel, bool isPoi)
             {
-                candidateRoots.Add(Path.GetFullPath($"Assets/FuwakiePoiyomi/{safeAv}/Items"));
-                candidateRoots.Add(Path.GetFullPath("Assets/FuwakiePoiyomi"));
-            }
-            if (hasLilInstaller)
-            {
-                candidateRoots.Add(Path.GetFullPath($"Assets/AvatarDissolve/{safeAv}/Items"));
-                candidateRoots.Add(Path.GetFullPath("Assets/AvatarDissolve"));
+                if (!string.IsNullOrEmpty(safeAv))
+                    candidateRoots.Add((Path.GetFullPath($"{baseRel}/{safeAv}/Items"), baseRel, isPoi));
+                if (!string.IsNullOrEmpty(altAv) && !string.Equals(altAv, safeAv, StringComparison.OrdinalIgnoreCase))
+                    candidateRoots.Add((Path.GetFullPath($"{baseRel}/{altAv}/Items"), baseRel, isPoi));
             }
 
+            if (hasPoiInstaller) AddAvatarHubItemsCandidates("Assets/FuwakiePoiyomi", true);
+            if (hasLilInstaller) AddAvatarHubItemsCandidates("Assets/AvatarDissolve", false);
+
             var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string rootDir in candidateRoots)
+            string projectRoot = Path.GetFullPath(".").Replace('\\', '/').TrimEnd('/');
+            foreach (var cand in candidateRoots)
             {
-                if (!Directory.Exists(rootDir)) continue;
+                if (!Directory.Exists(cand.absDir)) continue;
                 try
                 {
-                    foreach (string jf in Directory.GetFiles(rootDir, "EffectManifest.json", SearchOption.AllDirectories))
+                    foreach (string jf in Directory.GetFiles(cand.absDir, "EffectManifest.json", SearchOption.AllDirectories))
                     {
                         if (!seenFiles.Add(jf)) continue;
                         try
                         {
                             var dto = JsonUtility.FromJson<ExternalFuwakieManifestDto>(File.ReadAllText(jf));
                             if (dto != null && dto.isItemMode && !string.IsNullOrEmpty(dto.parameterName))
+                            {
+                                string fullDir = (Path.GetDirectoryName(jf) ?? string.Empty).Replace('\\', '/');
+                                string relDir = fullDir.StartsWith(projectRoot + "/", StringComparison.OrdinalIgnoreCase)
+                                    ? fullDir.Substring(projectRoot.Length + 1)
+                                    : fullDir;
+                                dto.folderPath = relDir;
+                                dto.isPoiyomi = cand.isPoi;
                                 results.Add(dto);
+                            }
                         }
                         catch { }
                     }
@@ -767,6 +798,134 @@ namespace VrcRadialMenuStudio
                 catch { }
             }
             return results;
+        }
+
+        public static List<ExternalFuwakieConflictInfo> FindConflictingStandaloneFuwakieItemEffects(
+            GameObject avatarRoot,
+            IEnumerable<GameObject> studioManagedObjects)
+        {
+            var conflicts = new List<ExternalFuwakieConflictInfo>();
+            if (avatarRoot == null || studioManagedObjects == null) return conflicts;
+
+            var studioPathToName = new List<(string path, string name)>();
+            var seenStudioPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Transform avTr = avatarRoot.transform;
+            foreach (var g in studioManagedObjects)
+            {
+                if (g == null || g == avatarRoot || !g.transform.IsChildOf(avTr)) continue;
+                string rp = AnimationUtility.CalculateTransformPath(g.transform, avTr).Replace('\\', '/');
+                if (!string.IsNullOrEmpty(rp) && seenStudioPaths.Add(rp))
+                    studioPathToName.Add((rp, g.name));
+            }
+            if (studioPathToName.Count == 0) return conflicts;
+
+            var manifests = ScanActiveFuwakieItemManifests(avatarRoot);
+            foreach (var m in manifests)
+            {
+                if (m == null || !m.isItemMode) continue;
+                var extPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (m.targetObjectPaths != null)
+                    foreach (var p in m.targetObjectPaths) if (!string.IsNullOrEmpty(p)) extPaths.Add(p.Replace('\\', '/'));
+                if (m.swapObjectBPaths != null)
+                    foreach (var p in m.swapObjectBPaths) if (!string.IsNullOrEmpty(p)) extPaths.Add(p.Replace('\\', '/'));
+                if (m.multiOutfitSlotPaths != null)
+                {
+                    foreach (var raw in m.multiOutfitSlotPaths)
+                    {
+                        if (string.IsNullOrEmpty(raw)) continue;
+                        foreach (var p in raw.Split('|'))
+                            if (!string.IsNullOrEmpty(p)) extPaths.Add(p.Replace('\\', '/'));
+                    }
+                }
+                if (extPaths.Count == 0) continue;
+
+                var overlapNames = new List<string>();
+                foreach (var sp in studioPathToName)
+                {
+                    bool overlaps = extPaths.Any(ep =>
+                        string.Equals(sp.path, ep, StringComparison.OrdinalIgnoreCase) ||
+                        sp.path.StartsWith(ep + "/", StringComparison.OrdinalIgnoreCase) ||
+                        ep.StartsWith(sp.path + "/", StringComparison.OrdinalIgnoreCase));
+                    if (overlaps && !overlapNames.Contains(sp.name))
+                        overlapNames.Add(sp.name);
+                }
+
+                if (overlapNames.Count > 0)
+                {
+                    conflicts.Add(new ExternalFuwakieConflictInfo
+                    {
+                        effectName = !string.IsNullOrEmpty(m.effectName) ? m.effectName : m.parameterName,
+                        folderPath = m.folderPath ?? string.Empty,
+                        isPoiyomi = m.isPoiyomi,
+                        overlappingObjectNames = overlapNames
+                    });
+                }
+            }
+            return conflicts;
+        }
+
+        public static bool TryDeleteStandaloneFuwakieEffect(GameObject avatarRoot, ExternalFuwakieConflictInfo conflict)
+        {
+            if (avatarRoot == null || conflict == null) return false;
+            string typeFullName = conflict.isPoiyomi
+                ? "PoiyomiDissolveSystem.PoiyomiDissolveAnimatorBuilder"
+                : "AvatarDissolve.AvatarDissolveAnimatorBuilder";
+            string baseOut = conflict.isPoiyomi ? "Assets/FuwakiePoiyomi" : "Assets/AvatarDissolve";
+
+            Type builderType = null;
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    builderType = asm.GetType(typeFullName);
+                    if (builderType != null) break;
+                }
+                catch { }
+            }
+            if (builderType == null) return false;
+
+            try
+            {
+                string safeAv = RadialRichTextUtility.SanitizeFileName(avatarRoot.name);
+                string hubDir = $"{baseOut}/{safeAv}";
+                if (!string.IsNullOrEmpty(conflict.folderPath))
+                {
+                    int idxItems = conflict.folderPath.IndexOf("/Items/", StringComparison.OrdinalIgnoreCase);
+                    if (idxItems > 0)
+                        hubDir = conflict.folderPath.Substring(0, idxItems);
+                }
+
+                var loadMi = builderType.GetMethod("LoadAllAvatarEffectManifests", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                var delMi = builderType.GetMethod("DeleteSavedItemEffectByManifest", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                if (loadMi == null || delMi == null) return false;
+
+                var listObj = loadMi.Invoke(null, new object[] { hubDir }) as System.Collections.IEnumerable;
+                if (listObj == null) return false;
+
+                object matchedManifest = null;
+                foreach (var item in listObj)
+                {
+                    if (item == null) continue;
+                    var it = item.GetType();
+                    string fPath = it.GetField("folderPath")?.GetValue(item) as string ?? string.Empty;
+                    string eName = it.GetField("effectName")?.GetValue(item) as string ?? string.Empty;
+                    if ((!string.IsNullOrEmpty(conflict.folderPath) && string.Equals(fPath.Replace('\\', '/'), conflict.folderPath.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(conflict.effectName) && string.Equals(eName, conflict.effectName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        matchedManifest = item;
+                        break;
+                    }
+                }
+                if (matchedManifest == null) return false;
+
+                delMi.Invoke(null, new object[] { avatarRoot, matchedManifest, baseOut });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[VrcRadialMenuStudio] Failed to remove conflicting Fuwakie effect '{conflict.effectName}': {ex.Message}");
+                return false;
+            }
         }
 
         private static HashSet<string> GetRelPathSet(GameObject avatarRoot, IEnumerable<GameObject> objs)

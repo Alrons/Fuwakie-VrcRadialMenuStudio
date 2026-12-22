@@ -566,6 +566,8 @@ namespace VrcRadialMenuStudio
             if (!string.IsNullOrEmpty(overlapWarn))
                 EditorGUILayout.HelpBox(overlapWarn, MessageType.Warning);
 
+            DrawHiddenChildMeshesRecoveryBanner(node);
+
             // Режим переключения (в «Меню нарядов» эффект настраивается один раз на самой папке, в слотах его не дублируем!)
             if (!parentIsOutfitFolder)
             {
@@ -677,6 +679,112 @@ namespace VrcRadialMenuStudio
                 if ((aHidesB && bHidesA) || oneWayDialConflict)
                     other.defaultActiveAtSpawn = false;
             }
+        }
+
+        private void DrawHiddenChildMeshesRecoveryBanner(RadialMenuNode node)
+        {
+            if (node == null || avatarRoot == null || rootMenu == null || node.targetObjects == null || Application.isPlaying) return;
+
+            var allItems = new List<RadialMenuNode>();
+            CollectStudioItemsRecursive(rootMenu, allItems);
+            var otherTargetedGos = new HashSet<GameObject>();
+            foreach (var other in allItems)
+            {
+                if (other == null || other == node || other.targetObjects == null) continue;
+                foreach (var og in other.targetObjects)
+                    if (og != null) otherTargetedGos.Add(og);
+            }
+
+            bool IsOwnedByOtherNode(Transform tr)
+            {
+                Transform walk = tr;
+                while (walk != null && walk != avatarRoot.transform)
+                {
+                    if (otherTargetedGos.Contains(walk.gameObject)) return true;
+                    walk = walk.parent;
+                }
+                return false;
+            }
+
+            var toRestoreByOutfit = new List<(GameObject outfitGo, List<Renderer> hiddenRenderers)>();
+            foreach (var go in node.targetObjects)
+            {
+                if (go == null || go == avatarRoot || !go.transform.IsChildOf(avatarRoot.transform)) continue;
+
+                var expectedChildRenderers = new List<Renderer>();
+                int visibleCount = 0;
+                foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!VrcRadialMenuBuilder.IsValidVisualRenderer(r)) continue;
+                    if (r.gameObject == go) continue;
+                    if (IsOwnedByOtherNode(r.transform)) continue;
+
+                    var srcGo = PrefabUtility.GetCorrespondingObjectFromSource(r.gameObject);
+                    if (srcGo != null && !srcGo.activeSelf) continue;
+
+                    expectedChildRenderers.Add(r);
+                    bool effVisible = r.enabled;
+                    if (effVisible)
+                    {
+                        Transform walk = r.transform;
+                        while (walk != null && walk != go.transform)
+                        {
+                            if (!walk.gameObject.activeSelf) { effVisible = false; break; }
+                            walk = walk.parent;
+                        }
+                    }
+                    if (effVisible) visibleCount++;
+                }
+
+                if (expectedChildRenderers.Count > 0 && visibleCount == 0)
+                    toRestoreByOutfit.Add((go, expectedChildRenderers));
+            }
+
+            if (toRestoreByOutfit.Count == 0) return;
+
+            string summary = string.Join(", ", toRestoreByOutfit.Select(x => $"{x.outfitGo.name} ({x.hiddenRenderers.Count})"));
+            EditorGUILayout.HelpBox(
+                L($"All outfit meshes inside {summary} are currently disabled in Hierarchy (commonly left behind after deleting an external Dissolve setup). Toggling the parent object will leave the avatar naked until they are re-enabled.",
+                  $"Все внутренние меши одежды внутри {summary} сейчас выключены в иерархии (часто остаётся после удаления отдельного Dissolve). Включение родителя оставит аватара раздетым, пока эти объекты не включены.",
+                  $"{summary} 内の衣装メッシュがすべて Hierarchy 上で無効になっています（単体ディゾルブ削除後に残ることがあります）。再有効化しないと親をONにしても表示されません。"),
+                MessageType.Warning);
+
+            GUI.backgroundColor = new Color(0.46f, 0.86f, 0.68f);
+            if (GUILayout.Button(
+                L("✨ Restore Hidden Outfit Meshes",
+                  "✨ Включить скрытые меши одежды",
+                  "✨ 非表示の衣装メッシュを復元"),
+                GUILayout.Height(24)))
+            {
+                foreach (var entry in toRestoreByOutfit)
+                {
+                    foreach (var r in entry.hiddenRenderers)
+                    {
+                        if (r == null) continue;
+                        if (!r.enabled)
+                        {
+                            Undo.RecordObject(r, "Restore Hidden Outfit Renderer");
+                            r.enabled = true;
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(r);
+                            EditorUtility.SetDirty(r);
+                        }
+                        Transform walk = r.transform;
+                        while (walk != null && walk != entry.outfitGo.transform)
+                        {
+                            if (!walk.gameObject.activeSelf)
+                            {
+                                Undo.RecordObject(walk.gameObject, "Restore Hidden Outfit Mesh");
+                                walk.gameObject.SetActive(true);
+                                PrefabUtility.RecordPrefabInstancePropertyModifications(walk.gameObject);
+                            }
+                            walk = walk.parent;
+                        }
+                    }
+                }
+                SceneView.RepaintAll();
+                RepaintAllStudioViews();
+            }
+            GUI.backgroundColor = Color.white;
         }
 
         private string FindSharedObjectConflictWarning(RadialMenuNode node)

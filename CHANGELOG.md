@@ -2,6 +2,14 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.14] - 2026-12-22
+### Fixed
+- **Accurate standalone Fuwakie conflict detection:** Updated external effect detection to check all current Modular Avatar / VRCFury installer and VFX names strictly within the active avatar's folder (full-avatar dissolve is never flagged), preventing false negatives and cross-avatar matches.
+
+### Added
+- **In-menu standalone conflict banner with 1-click removal:** When a standalone Fuwakie lilToon/Poiyomi item or outfit effect overlaps with Radial Menu objects, the Studio now displays a warning banner with a button to remove the conflicting standalone effect cleanly (EN / RU / JP).
+- **1-click recovery for hidden outfit child meshes:** Added a warning banner and restore button inside the slot editor whenever all expected-active child meshes inside a managed outfit prefab are left disabled in Hierarchy (without touching separately toggled child items or originally disabled prefab parts).
+
 ## [1.2.13] - 2026-12-17
 ### Changed
 - **Unified full-version BOOTH store link:** Updated all upgrade links and documentation references to point to the combined Fuwakie (lilToon & Poiyomi) BOOTH listing (`https://alrons.booth.pm/items/9195927`).

@@ -36,6 +36,9 @@ namespace VrcRadialMenuStudio
         private GameObject lastScannedAvatar;
         private int lastAvatarMenuSignature = 0;
         private double lastMenuSignatureCheckTime = -10.0;
+        private List<VrcRadialDissolveBridge.ExternalFuwakieConflictInfo> cachedFuwakieConflicts = new List<VrcRadialDissolveBridge.ExternalFuwakieConflictInfo>();
+        private double lastFuwakieConflictCheckTime = -10.0;
+        private GameObject lastFuwakieConflictAvatar;
         private string outputBaseFolder = "Assets/VrcRadialMenuStudio";
 
         private RadialMenuNode rootMenu;
@@ -500,6 +503,7 @@ namespace VrcRadialMenuStudio
             EditorGUILayout.EndVertical();
 
             DrawMemoryBar();
+            DrawStandaloneFuwakieConflictBanner();
             VrcRadialGestureManagerHost.DrawInstallProgressBannerIfActive(L);
 
             // СВЕРХУ: компактное круговое меню VRChat по ширине Inspector!
@@ -519,6 +523,62 @@ namespace VrcRadialMenuStudio
                       "Редактор слота откреплён в отдельное окно. Закрой его или нажми «↙ Вернуть редактор» выше, чтобы вернуть его сюда.",
                       "スロットエディタは別ウィンドウに分離されています。"),
                     MessageType.Info);
+            }
+        }
+
+        private void DrawStandaloneFuwakieConflictBanner()
+        {
+            if (avatarRoot == null || rootMenu == null || Application.isPlaying) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (lastFuwakieConflictAvatar != avatarRoot || now - lastFuwakieConflictCheckTime > 1.5)
+            {
+                lastFuwakieConflictAvatar = avatarRoot;
+                lastFuwakieConflictCheckTime = now;
+                var allItems = new List<RadialMenuNode>();
+                CollectStudioItemsRecursive(rootMenu, allItems);
+                var managedObjs = new List<GameObject>();
+                foreach (var it in allItems)
+                    if (it?.targetObjects != null) managedObjs.AddRange(it.targetObjects);
+                cachedFuwakieConflicts = VrcRadialDissolveBridge.FindConflictingStandaloneFuwakieItemEffects(avatarRoot, managedObjs);
+            }
+
+            if (cachedFuwakieConflicts == null || cachedFuwakieConflicts.Count == 0) return;
+
+            VrcRadialDissolveBridge.ExternalFuwakieConflictInfo toRemove = null;
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            foreach (var c in cachedFuwakieConflicts)
+            {
+                string kind = c.isPoiyomi ? "Poiyomi" : "lilToon";
+                string objList = string.Join(", ", c.overlappingObjectNames.Take(5));
+                if (c.overlappingObjectNames.Count > 5) objList += "...";
+                EditorGUILayout.HelpBox(
+                    L($"Standalone Fuwakie {kind} effect '{c.effectName}' overlaps with Radial Menu objects ({objList}). This can cause conflicting FX animations or hide outfit meshes.",
+                      $"Отдельный эффект Fuwakie {kind} «{c.effectName}» пересекается с объектами кругового меню ({objList}). Это может вызывать конфликты анимаций и скрывать одежду.",
+                      $"単体の Fuwakie {kind} エフェクト「{c.effectName}」がラジアルメニューの対象 ({objList}) と競合しています。アニメーション競合や非表示化の原因になります。"),
+                    MessageType.Warning);
+
+                GUI.backgroundColor = new Color(0.95f, 0.62f, 0.42f);
+                if (GUILayout.Button(
+                    L($"🧹 Remove Conflicting Fuwakie Effect ({c.effectName})",
+                      $"🧹 Удалить конфликтующий эффект Fuwakie ({c.effectName})",
+                      $"🧹 競合するFuwakie設定を削除 ({c.effectName})"),
+                    GUILayout.Height(22)))
+                {
+                    toRemove = c;
+                }
+                GUI.backgroundColor = Color.white;
+            }
+            EditorGUILayout.EndVertical();
+
+            if (toRemove != null)
+            {
+                if (VrcRadialDissolveBridge.TryDeleteStandaloneFuwakieEffect(avatarRoot, toRemove))
+                {
+                    lastFuwakieConflictCheckTime = -10.0;
+                    RebuildUnifiedMenu(preserveUnsavedNewNodes: true);
+                    SceneView.RepaintAll();
+                    RepaintAllStudioViews();
+                }
             }
         }
 
@@ -601,6 +661,7 @@ namespace VrcRadialMenuStudio
 
             DrawTopToolbar();
             DrawMemoryBar();
+            DrawStandaloneFuwakieConflictBanner();
             VrcRadialGestureManagerHost.DrawInstallProgressBannerIfActive(L);
 
             ClampPanelWidths();
