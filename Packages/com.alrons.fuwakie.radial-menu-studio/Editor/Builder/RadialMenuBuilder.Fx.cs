@@ -197,10 +197,57 @@ namespace VrcRadialMenuStudio
                 foreach (var r in go.GetComponentsInChildren<Renderer>(true))
                 {
                     if (!IsValidVisualRenderer(r)) continue;
+                    if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
                     string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot.transform);
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(rPath, r.GetType(), "m_Enabled"), ConstantCurve(v));
                 }
+                foreach (var ps in go.GetComponentsInChildren<ParticleSystem>(true))
+                {
+                    if (ps == null || !IsAuxEffectActiveUnderTarget(ps.transform, go.transform)) continue;
+                    string psPath = AnimationUtility.CalculateTransformPath(ps.transform, avatarRoot.transform);
+                    if (ps.emission.enabled)
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(psPath, typeof(ParticleSystem), "EmissionModule.enabled"), ConstantCurve(v));
+                    if (ps.TryGetComponent<ParticleSystemRenderer>(out var psr) && psr != null && psr.enabled)
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(psPath, typeof(ParticleSystemRenderer), "m_Enabled"), ConstantCurve(v));
+                }
+                foreach (var comp in go.GetComponentsInChildren<Component>(true))
+                {
+                    if (comp == null || !IsAuxEffectActiveUnderTarget(comp.transform, go.transform)) continue;
+                    if (comp is Light lt && lt.enabled)
+                    {
+                        string lPath = AnimationUtility.CalculateTransformPath(lt.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(lPath, typeof(Light), "m_Enabled"), ConstantCurve(v));
+                    }
+                    else if (comp is TrailRenderer tr && tr.enabled)
+                    {
+                        string trPath = AnimationUtility.CalculateTransformPath(tr.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(trPath, typeof(TrailRenderer), "m_Enabled"), ConstantCurve(v));
+                    }
+                    else if (comp is LineRenderer lr && lr.enabled)
+                    {
+                        string lrPath = AnimationUtility.CalculateTransformPath(lr.transform, avatarRoot.transform);
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(lrPath, typeof(LineRenderer), "m_Enabled"), ConstantCurve(v));
+                    }
+                }
             }
+        }
+
+        private static bool IsAuxEffectActiveUnderTarget(Transform tf, Transform targetRoot)
+        {
+            if (tf == null || targetRoot == null) return false;
+            Transform cur = tf;
+            while (cur != null && cur != targetRoot)
+            {
+                if (!cur.gameObject.activeSelf) return false;
+                string n = cur.name;
+                if (n.StartsWith("DissolveVFX", StringComparison.Ordinal) ||
+                    n.StartsWith("PoiDissolveVFX", StringComparison.Ordinal) ||
+                    n.StartsWith("AvatarDissolveVFX", StringComparison.Ordinal) ||
+                    n.StartsWith("FuwakieRadialVfx", StringComparison.Ordinal))
+                    return false;
+                cur = cur.parent;
+            }
+            return true;
         }
 
         private static AnimationClip BuildToggleClip(GameObject avatarRoot, string clipName, List<GameObject> objs, List<RadialBlendShapeRule> bsRules, bool turnOn, HashSet<GameObject> invertedObjects = null)
@@ -540,7 +587,9 @@ namespace VrcRadialMenuStudio
             bool allowFullTier = true,
             Dictionary<int, string> steadyParamsByVal = null,
             HashSet<string> sharedBsKeys = null,
-            Dictionary<int, float> seamOffsetByVal = null)
+            Dictionary<int, float> seamOffsetByVal = null,
+            HashSet<string> activeLiteVfxParams = null,
+            HashSet<string> activeFullVfxParams = null)
         {
             if (ctrl == null || entries == null || entries.Count == 0) return;
             if (!ctrl.parameters.Any(p => p.name == intParamName))
@@ -609,6 +658,8 @@ namespace VrcRadialMenuStudio
                     slotObjsList))
             {
                 VrcRadialDissolveBridge.RemoveRadialVfxObject(avatarRoot, intParamName);
+                if (preset != null && (preset.enableParticles || preset.enableLaser))
+                    activeFullVfxParams?.Add(intParamName);
                 addedLayers = ctrl.layers.Length;
 
                 if (allBs != null && allBs.Count > 0)
@@ -902,6 +953,8 @@ namespace VrcRadialMenuStudio
                 VrcRadialDissolveBridge.AttachFullFuwakieVfxIfInstalled(
                     avatarRoot, intParamName, family, allObjs, sharedTopY, sharedBotY, preset,
                     transClips.ToArray(), staticClips.ToArray());
+                if (preset != null && (preset.enableParticles || preset.enableLaser))
+                    activeLiteVfxParams?.Add(intParamName);
             }
 
             bool hasAnyVfxOrBsCurves =

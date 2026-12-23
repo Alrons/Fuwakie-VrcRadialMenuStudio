@@ -503,6 +503,7 @@ namespace VrcRadialMenuStudio
             EditorGUILayout.EndHorizontal();
             if (node.targetObjects == null) node.targetObjects = new List<GameObject>();
             node.SyncTargetObjectStatesLength();
+            bool parentIsOutfitFolder = CurrentFolder != null && CurrentFolder.folderMode == RadialFolderMode.Outfits;
             int remObj = -1;
             string[] onOffLabels = { "OFF", "ON" };
             for (int i = 0; i < node.targetObjects.Count; i++)
@@ -514,12 +515,23 @@ namespace VrcRadialMenuStudio
                     node.targetObjects[i] = nextGo;
                     node.isSaved = false;
                 }
-                int curState = node.targetObjectStates[i] ? 1 : 0;
-                int nextState = EditorGUILayout.Popup(curState, onOffLabels, GUILayout.Width(50));
-                if (nextState != curState)
+                if (parentIsOutfitFolder)
                 {
-                    node.targetObjectStates[i] = nextState == 1;
-                    node.isSaved = false;
+                    if (!node.targetObjectStates[i])
+                    {
+                        node.targetObjectStates[i] = true;
+                        node.isSaved = false;
+                    }
+                }
+                else
+                {
+                    int curState = node.targetObjectStates[i] ? 1 : 0;
+                    int nextState = EditorGUILayout.Popup(curState, onOffLabels, GUILayout.Width(50));
+                    if (nextState != curState)
+                    {
+                        node.targetObjectStates[i] = nextState == 1;
+                        node.isSaved = false;
+                    }
                 }
                 if (GUILayout.Button("×", GUILayout.Width(22))) remObj = i;
                 EditorGUILayout.EndHorizontal();
@@ -547,7 +559,6 @@ namespace VrcRadialMenuStudio
                     MessageType.Error);
             }
 
-            bool parentIsOutfitFolder = CurrentFolder != null && CurrentFolder.folderMode == RadialFolderMode.Outfits;
             if (!parentIsOutfitFolder)
             {
                 bool nextInverse = EditorGUILayout.ToggleLeft(
@@ -1729,6 +1740,90 @@ namespace VrcRadialMenuStudio
         // ==========================================================================================
         // СКАНЕР МЕНЮ АВАТАРА + СОХРАНЕНИЕ/УДАЛЕНИЕ + СБОРКА
         // ==========================================================================================
+        private void RefreshAvatarBlendShapeRenderers()
+        {
+            avatarBlendShapeRenderers.Clear();
+            if (avatarRoot == null) return;
+            avatarBlendShapeRenderers.AddRange(
+                avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .Where(s => s != null && s.sharedMesh != null && s.sharedMesh.blendShapeCount > 0)
+                    .OrderByDescending(s =>
+                    {
+                        string n = s.name.ToLowerInvariant();
+                        return (n.Contains("body") || n.Contains("vrbase")) ? 100000 + s.sharedMesh.blendShapeCount : s.sharedMesh.blendShapeCount;
+                    }));
+        }
+
+        private static bool SubtreeHasUnsavedUserNodes(RadialMenuNode folder)
+        {
+            if (folder == null || folder.children == null) return false;
+            foreach (var c in folder.children)
+            {
+                if (c == null || c.slotKind == RadialSlotKind.Empty) continue;
+                if (!c.isSaved && c.slotKind != RadialSlotKind.ExistingVrcControl) return true;
+                if (c.IsFolder && SubtreeHasUnsavedUserNodes(c)) return true;
+            }
+            return false;
+        }
+
+        private static void CollectUnsavedUserNodeSnapshots(
+            RadialMenuNode folder,
+            List<(ScriptableObject menuAsset, string title)> currentPath,
+            List<(List<(ScriptableObject menuAsset, string title)> parentPath, RadialMenuNode node)> snapshots)
+        {
+            if (folder == null || folder.children == null) return;
+            foreach (var c in folder.children)
+            {
+                if (c == null || c.slotKind == RadialSlotKind.Empty) continue;
+                bool isUnsavedLeaf = !c.isSaved && c.slotKind != RadialSlotKind.ExistingVrcControl && !c.IsFolder;
+                bool isUnsavedFolder = c.IsFolder && (!c.isSaved || SubtreeHasUnsavedUserNodes(c));
+                if (isUnsavedLeaf || (c.IsFolder && !c.isSaved))
+                {
+                    snapshots.Add((new List<(ScriptableObject, string)>(currentPath), c));
+                }
+                else if (isUnsavedFolder)
+                {
+                    currentPath.Add((c.folderMenuAsset ?? c.nativeSubMenuAsset, c.title));
+                    CollectUnsavedUserNodeSnapshots(c, currentPath, snapshots);
+                    currentPath.RemoveAt(currentPath.Count - 1);
+                }
+            }
+        }
+
+        private static RadialMenuNode FindOrCreateSnapshotFolder(
+            RadialMenuNode root,
+            List<(ScriptableObject menuAsset, string title)> path)
+        {
+            RadialMenuNode cursor = root;
+            if (path == null) return cursor;
+            for (int i = 0; i < path.Count; i++)
+            {
+                var key = path[i];
+                cursor.EnsureChildren();
+                RadialMenuNode match = cursor.children.FirstOrDefault(c =>
+                    c != null && c.IsFolder &&
+                    ((key.menuAsset != null && (c.folderMenuAsset == key.menuAsset || c.nativeSubMenuAsset == key.menuAsset)) ||
+                     string.Equals(c.title, key.title, StringComparison.Ordinal)));
+                if (match == null)
+                {
+                    var created = new RadialMenuNode
+                    {
+                        slotKind = RadialSlotKind.SubMenu,
+                        title = string.IsNullOrEmpty(key.title) ? "Folder" : key.title,
+                        folderMenuAsset = key.menuAsset,
+                        isSaved = false
+                    };
+                    created.EnsureChildren();
+                    int emptyIdx = cursor.children.FindIndex(x => x == null || x.slotKind == RadialSlotKind.Empty);
+                    if (emptyIdx >= 0) cursor.children[emptyIdx] = created;
+                    else cursor.children.Add(created);
+                    match = created;
+                }
+                cursor = match;
+            }
+            return cursor;
+        }
+
         private void RebuildUnifiedMenu(bool preserveUnsavedNewNodes)
         {
             bool sameAvatar = lastScannedAvatar != null && lastScannedAvatar == avatarRoot;
@@ -1741,6 +1836,12 @@ namespace VrcRadialMenuStudio
                     if (navStack[i] != null)
                         prevNavKeys.Add((navStack[i].folderMenuAsset, navStack[i].title));
                 }
+            }
+
+            var unsavedSnapshots = new List<(List<(ScriptableObject menuAsset, string title)> parentPath, RadialMenuNode node)>();
+            if (sameAvatar && preserveUnsavedNewNodes && rootMenu != null)
+            {
+                CollectUnsavedUserNodeSnapshots(rootMenu, new List<(ScriptableObject, string)>(), unsavedSnapshots);
             }
 
             lastScannedAvatar = avatarRoot;
@@ -1759,14 +1860,7 @@ namespace VrcRadialMenuStudio
 
             if (avatarRoot == null) return;
 
-            avatarBlendShapeRenderers.AddRange(
-                avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                    .Where(s => s != null && s.sharedMesh != null && s.sharedMesh.blendShapeCount > 0)
-                    .OrderByDescending(s =>
-                    {
-                        string n = s.name.ToLowerInvariant();
-                        return (n.Contains("body") || n.Contains("vrbase")) ? 100000 + s.sharedMesh.blendShapeCount : s.sharedMesh.blendShapeCount;
-                    }));
+            RefreshAvatarBlendShapeRenderers();
 
             var visitedMenus = new HashSet<ScriptableObject>();
             var seenParams = new HashSet<string>(StringComparer.Ordinal);
@@ -1846,6 +1940,23 @@ namespace VrcRadialMenuStudio
             }
 
             VrcRadialMenuBuilder.HydrateStudioNodesFromManifestAndFx(avatarRoot, outputBaseFolder, rootMenu);
+            if (unsavedSnapshots.Count > 0)
+            {
+                foreach (var snap in unsavedSnapshots)
+                {
+                    if (snap.node == null) continue;
+                    var parentFolder = FindOrCreateSnapshotFolder(rootMenu, snap.parentPath);
+                    parentFolder.EnsureChildren();
+                    bool duplicate = parentFolder.children.Any(c =>
+                        c != null && c.slotKind == snap.node.slotKind &&
+                        string.Equals(c.title, snap.node.title, StringComparison.Ordinal) &&
+                        string.Equals(c.resolvedParamName ?? string.Empty, snap.node.resolvedParamName ?? string.Empty, StringComparison.Ordinal));
+                    if (duplicate) continue;
+                    int emptyIdx = parentFolder.children.FindIndex(x => x == null || x.slotKind == RadialSlotKind.Empty);
+                    if (emptyIdx >= 0) parentFolder.children[emptyIdx] = snap.node;
+                    else parentFolder.children.Add(snap.node);
+                }
+            }
             nativeSyncedBits = avatarParams.Where(p => p != null && !IsStudioOwnedParamName(p.name)).Sum(p => p.BitCost);
 
             // Восстанавливаем текущую открытую папку после удаления/обновления (если папка опустела — поднимаемся на уровень выше!)
@@ -1863,7 +1974,7 @@ namespace VrcRadialMenuStudio
 
                     bool isTargetLeafFolder = (i == prevNavKeys.Count - 1);
                     bool hasRealChildren = match.children != null && match.children.Any(x => x != null && x.slotKind != RadialSlotKind.Empty);
-                    if (isTargetLeafFolder && !hasRealChildren)
+                    if (!preserveUnsavedNewNodes && isTargetLeafFolder && !hasRealChildren)
                     {
                         // Папка стала пустой — остаёмся на папку выше (в cursor)!
                         break;
@@ -2565,6 +2676,11 @@ namespace VrcRadialMenuStudio
                 foreach (var go in valid)
                 {
                     VrcRadialMenuBuilder.ApplySafeSpawnVisibilityInScene(go, targetState);
+                }
+                if (avatarRoot != null)
+                {
+                    lastAvatarMenuSignature = ComputeAvatarMenuSignature(avatarRoot);
+                    lastMenuSignatureCheckTime = EditorApplication.timeSinceStartup;
                 }
                 SceneView.RepaintAll();
             }
@@ -3284,11 +3400,37 @@ namespace VrcRadialMenuStudio
             if (SceneView.lastActiveSceneView != null) SceneView.lastActiveSceneView.Repaint();
         }
 
+        private static void CollectSubtreeVfxParams(RadialMenuNode node, HashSet<string> collected)
+        {
+            if (node == null || collected == null) return;
+            if (!string.IsNullOrEmpty(node.ActiveParameterName))
+                collected.Add(node.ActiveParameterName);
+            if (!string.IsNullOrEmpty(node.outfitGroupParamName))
+                collected.Add(node.outfitGroupParamName);
+            if (node.IsFolder && !string.IsNullOrEmpty(node.title))
+                collected.Add($"RadialOutfit_{RadialRichTextUtility.SanitizeFileName(node.title)}");
+            if (node.children != null)
+            {
+                foreach (var ch in node.children)
+                    CollectSubtreeVfxParams(ch, collected);
+            }
+        }
+
         private void ClearNewNode(RadialMenuNode n)
         {
             if (n == null) return;
             RestoreMaterialVariantPreviews();
             VrcRadialMenuBuilder.RestoreBaseMaterialsOnScene(avatarRoot, n);
+            if (avatarRoot != null)
+            {
+                var removedVfxParams = new HashSet<string>(StringComparer.Ordinal);
+                CollectSubtreeVfxParams(n, removedVfxParams);
+                foreach (var vp in removedVfxParams)
+                {
+                    VrcRadialDissolveBridge.RemoveRadialVfxObject(avatarRoot, vp);
+                    VrcRadialDissolveBridge.RemoveExternalFullRadialVfx(avatarRoot, vp);
+                }
+            }
             bool wasInVrcMenu = n.nativeSourceMenuAsset != null && n.nativeControlIndex >= 0;
             bool wasBuilt = wasInVrcMenu || n.isSaved || n.folderMenuAsset != null || !string.IsNullOrEmpty(n.resolvedParamName);
             ScriptableObject deletedSubMenu = n.folderMenuAsset;
