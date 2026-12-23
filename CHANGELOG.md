@@ -2,6 +2,15 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.16] - 2026-12-23
+### Fixed
+- **Preserved unsaved slots and open folder when toggling scene preview visibility:** Clicking `Hide` / `Preview` on clothing objects no longer triggers a full menu rebuild that jumped back to the root menu and cleared unsaved items. Background installer checks now also preserve unsaved edits and open empty/new folders.
+- **Cleaned up orphaned radial dissolve VFX objects:** Deleting a folder or item now immediately removes its associated radial dissolve VFX objects, and each build (including empty-menu builds) automatically sweeps away any leftover orphaned radial VFX without touching standalone effects.
+- **Controlled auxiliary outfit effects alongside visibility and dissolve transitions:** ParticleSystem (emission and renderer), Light, TrailRenderer, and LineRenderer components attached to managed outfits now cleanly turn off/on and sync with dissolve sweeps across Instant, Basic Lite, and Modular Avatar setups (without affecting Fuwakie VFX or originally disabled children).
+
+### Changed
+- **Hidden redundant per-object `ON / OFF` selector inside Outfit Folders:** Inside Outfit Folders (`Outfits` mode), outfits are always enabled when selected (and legacy `OFF` states are normalized to `ON`). The per-object `ON / OFF` selector remains available for regular toggles and clothing folders.
+
 ## [1.2.15] - 2026-12-23
 ### Fixed
 - **Fixed dissolve cut-line bounds on outfits with non-unit transform scale:** Updated `BakeMesh(..., useScale: true)` world-space Y bounds calculation to use `localToWorldMatrix` (and ignore `NaN`/`Infinity` vertices), preventing outfits exported with `0.01` scale from inflating bounds by 100× and skipping the dissolve animation instantaneously.

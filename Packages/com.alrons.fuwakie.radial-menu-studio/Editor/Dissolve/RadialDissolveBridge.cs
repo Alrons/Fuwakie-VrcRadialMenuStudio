@@ -611,16 +611,23 @@ namespace VrcRadialMenuStudio
             return false;
         }
 
+        private static HashSet<string> NormalizeVfxParamKeys(string rawParam)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(rawParam)) return keys;
+            string s1 = RadialRichTextUtility.SanitizeFileName(rawParam);
+            if (!string.IsNullOrEmpty(s1)) keys.Add(s1);
+            string s2 = System.Text.RegularExpressions.Regex.Replace(rawParam, "[^a-zA-Z0-9_]+", "_").Trim('_');
+            if (!string.IsNullOrEmpty(s2)) keys.Add(s2);
+            return keys;
+        }
+
         public static void RemoveExternalFullRadialVfx(GameObject avatarRoot, string vfxId)
         {
             if (avatarRoot == null || string.IsNullOrEmpty(vfxId)) return;
-            string safeId = RadialRichTextUtility.SanitizeFileName(vfxId);
-            string poiExact = $"PoiDissolveVFX_Rad_{safeId}";
-            string lilExact = $"DissolveVFX_Rad_{safeId}";
-            string lilLegacyExact = $"AvatarDissolveVFX_Rad_{safeId}";
-            string poiGroupPrefix = poiExact + "_G";
-            string lilGroupPrefix = lilExact + "_G";
-            string lilLegacyGroupPrefix = lilLegacyExact + "_G";
+            var idKeys = NormalizeVfxParamKeys(vfxId);
+            if (idKeys.Count == 0) return;
+
             bool IsGroupMatch(string objName, string groupPrefix) =>
                 objName.StartsWith(groupPrefix, StringComparison.Ordinal) &&
                 objName.Length > groupPrefix.Length &&
@@ -630,16 +637,88 @@ namespace VrcRadialMenuStudio
             foreach (Transform ch in avatarRoot.transform)
             {
                 if (ch == null) continue;
-                if (string.Equals(ch.name, poiExact, StringComparison.Ordinal) ||
-                    string.Equals(ch.name, lilExact, StringComparison.Ordinal) ||
-                    string.Equals(ch.name, lilLegacyExact, StringComparison.Ordinal) ||
-                    IsGroupMatch(ch.name, poiGroupPrefix) ||
-                    IsGroupMatch(ch.name, lilGroupPrefix) ||
-                    IsGroupMatch(ch.name, lilLegacyGroupPrefix))
+                string cn = ch.name;
+                bool matched = false;
+                foreach (var safeId in idKeys)
                 {
+                    string poiExact = $"PoiDissolveVFX_Rad_{safeId}";
+                    string lilExact = $"DissolveVFX_Rad_{safeId}";
+                    string lilLegacyExact = $"AvatarDissolveVFX_Rad_{safeId}";
+                    if (string.Equals(cn, poiExact, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(cn, lilExact, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(cn, lilLegacyExact, StringComparison.OrdinalIgnoreCase) ||
+                        IsGroupMatch(cn, poiExact + "_G") ||
+                        IsGroupMatch(cn, lilExact + "_G") ||
+                        IsGroupMatch(cn, lilLegacyExact + "_G"))
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched)
                     toDestroy.Add(ch.gameObject);
+            }
+            foreach (var go in toDestroy)
+            {
+                if (go != null) Undo.DestroyObjectImmediate(go);
+            }
+        }
+
+        public static void CleanupOrphanedRadialVfxOnAvatar(
+            GameObject avatarRoot,
+            HashSet<string> activeLiteRawParams,
+            HashSet<string> activeFullRawParams)
+        {
+            if (avatarRoot == null) return;
+            var liteKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (activeLiteRawParams != null)
+            {
+                foreach (var p in activeLiteRawParams)
+                    foreach (var k in NormalizeVfxParamKeys(p))
+                        liteKeys.Add(k);
+            }
+            var fullKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (activeFullRawParams != null)
+            {
+                foreach (var p in activeFullRawParams)
+                    foreach (var k in NormalizeVfxParamKeys(p))
+                        fullKeys.Add(k);
+            }
+
+            string[] fullPrefixes = { "DissolveVFX_Rad_", "AvatarDissolveVFX_Rad_", "PoiDissolveVFX_Rad_" };
+            var toDestroy = new List<GameObject>();
+            foreach (Transform ch in avatarRoot.transform)
+            {
+                if (ch == null) continue;
+                string cn = ch.name;
+                if (cn.StartsWith("FuwakieRadialVfx_", StringComparison.Ordinal))
+                {
+                    string rest = cn.Substring("FuwakieRadialVfx_".Length);
+                    if (!liteKeys.Contains(rest))
+                        toDestroy.Add(ch.gameObject);
+                    continue;
+                }
+
+                foreach (var prefix in fullPrefixes)
+                {
+                    if (!cn.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    string rest = cn.Substring(prefix.Length);
+                    bool keep = fullKeys.Contains(rest);
+                    if (!keep)
+                    {
+                        int gIdx = rest.LastIndexOf("_G", StringComparison.Ordinal);
+                        if (gIdx > 0 && gIdx + 2 < rest.Length && rest.Substring(gIdx + 2).All(char.IsDigit))
+                        {
+                            string baseKey = rest.Substring(0, gIdx);
+                            keep = fullKeys.Contains(baseKey);
+                        }
+                    }
+                    if (!keep)
+                        toDestroy.Add(ch.gameObject);
+                    break;
                 }
             }
+
             foreach (var go in toDestroy)
             {
                 if (go != null) Undo.DestroyObjectImmediate(go);

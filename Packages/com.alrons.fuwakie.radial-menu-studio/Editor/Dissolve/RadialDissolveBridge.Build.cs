@@ -1358,10 +1358,12 @@ namespace VrcRadialMenuStudio
                     }
 
                     BindDelayedPhysBoneCurves(clip, avatarRoot, go, isStatic: true, turnOnOrVisible: effVis, dur: 0.02f);
+                    BindLiteAuxiliaryEffectCurves(clip, avatarRoot, go, isStatic: true, turnOnOrVisible: effVis, dur: 0.02f, sharedTopY: 0f, sharedBottomY: 0f);
 
                     foreach (var r in go.GetComponentsInChildren<Renderer>(true))
                     {
                         if (r == null || r.sharedMaterials == null) continue;
+                        if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
                         if (!VrcRadialMenuBuilder.IsValidVisualRenderer(r)) continue;
                         string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot.transform);
                         Type rType = r.GetType();
@@ -1524,6 +1526,112 @@ namespace VrcRadialMenuStudio
             return clip;
         }
 
+        private static bool IsActiveRelativeToTarget(Transform tf, Transform targetRoot)
+        {
+            if (tf == null || targetRoot == null) return false;
+            Transform cur = tf;
+            while (cur != null && cur != targetRoot)
+            {
+                if (!cur.gameObject.activeSelf) return false;
+                string n = cur.name;
+                if (n.StartsWith("DissolveVFX", StringComparison.Ordinal) ||
+                    n.StartsWith("PoiDissolveVFX", StringComparison.Ordinal) ||
+                    n.StartsWith("AvatarDissolveVFX", StringComparison.Ordinal) ||
+                    n.StartsWith("FuwakieRadialVfx", StringComparison.Ordinal))
+                    return false;
+                cur = cur.parent;
+            }
+            return true;
+        }
+
+        private static void BindLiteAuxiliaryEffectCurves(
+            AnimationClip clip,
+            GameObject avatarRoot,
+            GameObject go,
+            bool isStatic,
+            bool turnOnOrVisible,
+            float dur,
+            float sharedTopY,
+            float sharedBottomY)
+        {
+            if (clip == null || avatarRoot == null || go == null) return;
+
+            float EvalWorldYCrossTime(float worldY)
+            {
+                float span = sharedTopY - sharedBottomY;
+                if (span < 0.05f) return Mathf.Clamp(0.5f * dur, 0.02f, Mathf.Max(0.04f, dur - 0.02f));
+                float u = Mathf.Clamp01((sharedTopY - worldY) / span);
+                return Mathf.Clamp(u * dur, 0.02f, Mathf.Max(0.04f, dur - 0.02f));
+            }
+
+            foreach (var ps in go.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                if (ps == null || !IsActiveRelativeToTarget(ps.transform, go.transform)) continue;
+                string psPath = AnimationUtility.CalculateTransformPath(ps.transform, avatarRoot.transform);
+                float tCross = isStatic ? 0f : EvalWorldYCrossTime(ps.transform.position.y);
+
+                if (ps.emission.enabled)
+                {
+                    AnimationCurve emCurve;
+                    if (isStatic)
+                    {
+                        float v = turnOnOrVisible ? 1f : 0f;
+                        emCurve = new AnimationCurve(new Keyframe(0f, v), new Keyframe(dur, v));
+                    }
+                    else
+                    {
+                        emCurve = turnOnOrVisible
+                            ? BuildSteppedFloatCurve((0f, 0f), (Mathf.Max(0.01f, tCross - 0.01f), 0f), (tCross, 1f), (dur, 1f))
+                            : BuildSteppedFloatCurve((0f, 1f), (Mathf.Max(0.01f, tCross - 0.08f), 1f), (Mathf.Max(0.02f, tCross - 0.07f), 0f), (dur, 0f));
+                    }
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(psPath, typeof(ParticleSystem), "EmissionModule.enabled"), emCurve);
+                }
+
+                if (ps.TryGetComponent<ParticleSystemRenderer>(out var psr) && psr != null && psr.enabled)
+                {
+                    AnimationCurve psrCurve;
+                    if (isStatic)
+                    {
+                        float v = turnOnOrVisible ? 1f : 0f;
+                        psrCurve = new AnimationCurve(new Keyframe(0f, v), new Keyframe(dur, v));
+                    }
+                    else
+                    {
+                        psrCurve = turnOnOrVisible
+                            ? BuildSteppedFloatCurve((0f, 0f), (Mathf.Max(0.01f, tCross - 0.01f), 0f), (tCross, 1f), (dur, 1f))
+                            : BuildSteppedFloatCurve((0f, 1f), (tCross, 1f), (Mathf.Min(dur, tCross + 0.01f), 0f), (dur, 0f));
+                    }
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(psPath, typeof(ParticleSystemRenderer), "m_Enabled"), psrCurve);
+                }
+            }
+
+            foreach (var comp in go.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null || !IsActiveRelativeToTarget(comp.transform, go.transform)) continue;
+                Type ct = null;
+                if (comp is TrailRenderer tr && tr.enabled) ct = typeof(TrailRenderer);
+                else if (comp is LineRenderer lr && lr.enabled) ct = typeof(LineRenderer);
+                else if (comp is Light lt && lt.enabled) ct = typeof(Light);
+                if (ct == null) continue;
+
+                string cPath = AnimationUtility.CalculateTransformPath(comp.transform, avatarRoot.transform);
+                AnimationCurve cCurve;
+                if (isStatic)
+                {
+                    float v = turnOnOrVisible ? 1f : 0f;
+                    cCurve = new AnimationCurve(new Keyframe(0f, v), new Keyframe(dur, v));
+                }
+                else
+                {
+                    float tCross = EvalWorldYCrossTime(comp.transform.position.y);
+                    cCurve = turnOnOrVisible
+                        ? BuildSteppedFloatCurve((0f, 0f), (Mathf.Max(0.01f, tCross - 0.01f), 0f), (tCross, 1f), (dur, 1f))
+                        : BuildSteppedFloatCurve((0f, 1f), (tCross, 1f), (Mathf.Min(dur, tCross + 0.01f), 0f), (dur, 0f));
+                }
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(cPath, ct, "m_Enabled"), cCurve);
+            }
+        }
+
         private static void BindDelayedPhysBoneCurves(
             AnimationClip clip,
             GameObject avatarRoot,
@@ -1606,6 +1714,7 @@ namespace VrcRadialMenuStudio
             }
 
             BindDelayedPhysBoneCurves(clip, avatarRoot, go, isStatic: false, turnOnOrVisible: turnOn, dur: dur);
+            BindLiteAuxiliaryEffectCurves(clip, avatarRoot, go, isStatic: false, turnOnOrVisible: turnOn, dur: dur, sharedTopY: sharedTopY, sharedBottomY: sharedBottomY);
 
             float EvalCrossTime(float minY, float maxY)
             {
@@ -1617,6 +1726,7 @@ namespace VrcRadialMenuStudio
             foreach (var r in go.GetComponentsInChildren<Renderer>(true))
             {
                 if (r == null || r.sharedMaterials == null) continue;
+                if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
                 if (r is SkinnedMeshRenderer emptySmr && emptySmr.sharedMesh == null) continue;
                 if (r is MeshRenderer && (!r.TryGetComponent<MeshFilter>(out var checkMf) || checkMf == null || checkMf.sharedMesh == null)) continue;
                 string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot.transform);

@@ -546,6 +546,7 @@ namespace VrcRadialMenuStudio
                 SyncIsolatedAvatarExpressionParameters(avatarRoot, avFolder, new List<(string name, string type, float defVal)>());
                 CleanupOrphanedMatSwapClips(clipsFolder, null);
                 CleanupOrphanedStudioMenuAssets(menusFolder, rootMenu);
+                VrcRadialDissolveBridge.CleanupOrphanedRadialVfxOnAvatar(avatarRoot, null, null);
                 SaveProjectManifest(avatarRoot, avFolder, rootMenu, resolveHiddenObjectsFunc);
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();
@@ -594,6 +595,8 @@ namespace VrcRadialMenuStudio
 
             var paramDefs = new List<(string name, string type, float defVal)>();
             var addedParamNames = new HashSet<string>(StringComparer.Ordinal);
+            var activeLiteVfxParams = new HashSet<string>(StringComparer.Ordinal);
+            var activeFullVfxParams = new HashSet<string>(StringComparer.Ordinal);
 
             void RegisterParam(string pName, string pType, float defVal)
             {
@@ -1526,7 +1529,9 @@ namespace VrcRadialMenuStudio
                     allowFullTier: poolFull,
                     steadyParamsByVal: poolSteadyByVal,
                     sharedBsKeys: sharedBsKeys,
-                    seamOffsetByVal: poolSeamOffsetByVal);
+                    seamOffsetByVal: poolSeamOffsetByVal,
+                    activeLiteVfxParams: activeLiteVfxParams,
+                    activeFullVfxParams: activeFullVfxParams);
 
                 for (int i = 0; i < pool.Count; i++)
                 {
@@ -1663,6 +1668,8 @@ namespace VrcRadialMenuStudio
                             itemFamily, itemPreset, node.targetObjects, resetPartners))
                     {
                         VrcRadialDissolveBridge.RemoveRadialVfxObject(avatarRoot, pName);
+                        if (itemPreset != null && (itemPreset.enableParticles || itemPreset.enableLaser))
+                            activeFullVfxParams.Add(pName);
                         addedLayers = fxCtrl.layers.Length;
                         if (!string.IsNullOrEmpty(steadyStateParam) && fxCtrl.layers.Length > 0)
                             AttachSteadyDriverToLayerStates(fxCtrl, fxCtrl.layers.Length - 1, steadyStateParam, node.defaultActiveAtSpawn);
@@ -1716,7 +1723,11 @@ namespace VrcRadialMenuStudio
                             VrcRadialDissolveBridge.BuildLiteDissolveClip(avatarRoot, $"{safeName}_DissolveOFF", node.targetObjects, offBsRules, turnOn: false, sharedTopY, sharedBotY, itemPreset.duration, itemPreset.borderWidth, enableSeamOverlap: false, preserveMaterialSwapSlots: isFloatNode, invertedObjects: invertedObjs));
 
                         if (itemFull)
+                        {
                             VrcRadialDissolveBridge.AttachFullFuwakieVfxIfInstalled(avatarRoot, pName, itemFamily, node.targetObjects, sharedTopY, sharedBotY, itemPreset, new[] { dissOnClip, dissOffClip }, new[] { initOnClip, initOffClip });
+                            if (itemPreset != null && (itemPreset.enableParticles || itemPreset.enableLaser))
+                                activeLiteVfxParams.Add(pName);
+                        }
                         else
                             VrcRadialDissolveBridge.RemoveRadialVfxObject(avatarRoot, pName);
 
@@ -1929,29 +1940,18 @@ namespace VrcRadialMenuStudio
                         overrideBotY: hasUnifiedBounds ? folderUnifiedBounds.botY : float.NaN,
                         allowFullTier: folderFull,
                         steadyParamsByVal: outfitSteadyByVal,
-                        sharedBsKeys: sharedBsKeys);
+                        sharedBsKeys: sharedBsKeys,
+                        activeLiteVfxParams: activeLiteVfxParams,
+                        activeFullVfxParams: activeFullVfxParams);
                 }
                 else
                 {
                     VrcRadialDissolveBridge.RemoveRadialVfxObject(avatarRoot, outfitParam);
                     VrcRadialDissolveBridge.RemoveExternalFullRadialVfx(avatarRoot, outfitParam);
                     var fbNode = fallbackOutfitVal > 0 ? outfits[fallbackOutfitVal - 1] : null;
-                    HashSet<GameObject> CollectOutfitForceOff(RadialMenuNode oNode)
-                    {
-                        if (oNode == null || oNode.targetObjects == null) return null;
-                        oNode.SyncTargetObjectStatesLength();
-                        var set = new HashSet<GameObject>();
-                        for (int oi = 0; oi < oNode.targetObjects.Count; oi++)
-                        {
-                            var ogo = oNode.targetObjects[oi];
-                            if (ogo != null && !oNode.GetEffectiveTargetStateWhenOn(oi))
-                                set.Add(ogo);
-                        }
-                        return set.Count > 0 ? set : null;
-                    }
                     bool outfitUnconditionalZeroFb = fallbackOutfitVal > 0 && (outfitFloatSiblings == null || outfitFloatSiblings.Count == 0);
                     var noneClip = CreateOrReplaceClip($"{clipsFolder}/Outfit_{safeFolder}_None.anim",
-                        BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_None", fbNode?.targetObjects, allFolderObjects, outfitUnconditionalZeroFb ? fbNode?.blendShapeRules : null, allFolderBs, CollectOutfitForceOff(fbNode), sharedBsKeys));
+                        BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_None", fbNode?.targetObjects, allFolderObjects, outfitUnconditionalZeroFb ? fbNode?.blendShapeRules : null, allFolderBs, null, sharedBsKeys));
                     var outfitClips = new List<(int val, string stateName, AnimationClip clip)>();
                     for (int i = 0; i < outfits.Count; i++)
                     {
@@ -1962,7 +1962,7 @@ namespace VrcRadialMenuStudio
                         if (clip == null)
                         {
                             clip = CreateOrReplaceClip($"{clipsFolder}/Outfit_{safeFolder}_{val}_{safeOutfit}.anim",
-                                BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_{val}_{safeOutfit}", o.targetObjects, allFolderObjects, o.blendShapeRules, allFolderBs, CollectOutfitForceOff(o), sharedBsKeys));
+                                BuildOutfitStateClip(avatarRoot, $"Outfit_{safeFolder}_{val}_{safeOutfit}", o.targetObjects, allFolderObjects, o.blendShapeRules, allFolderBs, null, sharedBsKeys));
                         }
                         outfitClips.Add((val, $"Outfit_{val}_{safeOutfit}", clip));
                         builtMenuControls[o] = (o.title, 102, outfitParam, null, val, o.customIcon, null);
@@ -2171,10 +2171,11 @@ namespace VrcRadialMenuStudio
             PruneStaleStudioControlsRecursive(rootMenu);
             AppendBuiltControlsInTreeOrderRecursive(rootMenu, builtMenuControls, menusFolder, avatarParamsAsset);
 
-            // 5. Очищаем устаревшие клипы MatSwap, осиротевшие LiteMaterials и удалённые файлы подменю
+            // 5. Очищаем устаревшие клипы MatSwap, осиротевшие LiteMaterials, удалённые файлы подменю и осиротевшие радиальные VFX
             CleanupOrphanedMatSwapClips(clipsFolder, usedMatSwapClipPaths);
             CleanupOrphanedLiteMaterials(liteMatsFolder, fxCtrl, avatarRoot);
             CleanupOrphanedStudioMenuAssets(menusFolder, rootMenu);
+            VrcRadialDissolveBridge.CleanupOrphanedRadialVfxOnAvatar(avatarRoot, activeLiteVfxParams, activeFullVfxParams);
 
             EditorUtility.SetDirty(fxCtrl);
             AssetDatabase.SaveAssets();
@@ -2585,8 +2586,35 @@ namespace VrcRadialMenuStudio
                 foreach (var r in mt.GetComponentsInChildren<Renderer>(true))
                 {
                     if (r == null || r.gameObject == rootGo) continue;
+                    string rn = r.gameObject.name;
+                    if (rn.StartsWith("DissolveVFX", StringComparison.Ordinal) ||
+                        rn.StartsWith("PoiDissolveVFX", StringComparison.Ordinal) ||
+                        rn.StartsWith("AvatarDissolveVFX", StringComparison.Ordinal) ||
+                        rn.StartsWith("FuwakieRadialVfx", StringComparison.Ordinal)) continue;
                     if (added.Add(r.gameObject))
                         result.Add(r.gameObject);
+                }
+                foreach (var ps in mt.GetComponentsInChildren<ParticleSystem>(true))
+                {
+                    if (ps == null || ps.gameObject == rootGo) continue;
+                    string pn = ps.gameObject.name;
+                    if (pn.StartsWith("DissolveVFX", StringComparison.Ordinal) ||
+                        pn.StartsWith("PoiDissolveVFX", StringComparison.Ordinal) ||
+                        pn.StartsWith("AvatarDissolveVFX", StringComparison.Ordinal) ||
+                        pn.StartsWith("FuwakieRadialVfx", StringComparison.Ordinal)) continue;
+                    if (added.Add(ps.gameObject))
+                        result.Add(ps.gameObject);
+                }
+                foreach (var lt in mt.GetComponentsInChildren<Light>(true))
+                {
+                    if (lt == null || lt.gameObject == rootGo) continue;
+                    string ln = lt.gameObject.name;
+                    if (ln.StartsWith("DissolveVFX", StringComparison.Ordinal) ||
+                        ln.StartsWith("PoiDissolveVFX", StringComparison.Ordinal) ||
+                        ln.StartsWith("AvatarDissolveVFX", StringComparison.Ordinal) ||
+                        ln.StartsWith("FuwakieRadialVfx", StringComparison.Ordinal)) continue;
+                    if (added.Add(lt.gameObject))
+                        result.Add(lt.gameObject);
                 }
             }
 

@@ -381,7 +381,14 @@ namespace VrcRadialMenuStudio
                         tn == "ModularAvatarParameters" || tn == "VRCAvatarDescriptor")
                     {
                         hash = hash * 31 + comp.GetInstanceID();
-                        hash = hash * 31 + (comp.gameObject.activeInHierarchy ? 1 : 0);
+                        hash = hash * 31 + ((comp is Behaviour beh && beh.enabled) ? 1 : 0);
+                        bool isRootOrInstaller = comp.transform == root.transform ||
+                            (comp.transform.parent == root.transform &&
+                             (comp.gameObject.name.IndexOf("Installer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                              comp.gameObject.name.IndexOf("Dissolve", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                              comp.gameObject.name.IndexOf("VrcRadial", StringComparison.OrdinalIgnoreCase) >= 0));
+                        if (isRootOrInstaller)
+                            hash = hash * 31 + (comp.gameObject.activeSelf ? 1 : 0);
                         if (tn == "VRCAvatarDescriptor")
                         {
                             var so = new SerializedObject(comp);
@@ -413,7 +420,17 @@ namespace VrcRadialMenuStudio
                     lastMenuSignatureCheckTime = now;
                     int sig = ComputeAvatarMenuSignature(avatarRoot);
                     if (sig != lastAvatarMenuSignature)
-                        RebuildUnifiedMenu(preserveUnsavedNewNodes: false);
+                    {
+                        if (HasUnsavedChangesRecursive(rootMenu))
+                        {
+                            lastAvatarMenuSignature = sig;
+                            RefreshAvatarBlendShapeRenderers();
+                        }
+                        else
+                        {
+                            RebuildUnifiedMenu(preserveUnsavedNewNodes: true);
+                        }
+                    }
                 }
             }
         }
