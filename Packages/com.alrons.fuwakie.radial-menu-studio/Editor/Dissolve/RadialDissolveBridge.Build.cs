@@ -120,6 +120,9 @@ namespace VrcRadialMenuStudio
             byte[] pngBytes = tex.EncodeToPNG();
             UnityEngine.Object.DestroyImmediate(tex);
 
+            string relDir = Path.GetDirectoryName(pngPath)?.Replace('\\', '/');
+            if (!string.IsNullOrEmpty(relDir))
+                VrcRadialMenuBuilder.EnsureAssetFolder(relDir);
             string fullPath = Path.Combine(Directory.GetCurrentDirectory(), pngPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
@@ -1122,7 +1125,10 @@ namespace VrcRadialMenuStudio
                     var verts = tempMesh.vertices;
                     if (verts != null && verts.Length > 0)
                     {
-                        Matrix4x4 l2w = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                        // Unity BakeMesh(..., useScale: true) делит вершины на smr.transform.lossyScale, чтобы результат
+                        // совпадал с локальным пространством smr.transform — поэтому перевод в мировые координаты
+                        // ОБЯЗАН использовать smr.transform.localToWorldMatrix (иначе меши со scale=0.01 раздуваются в 100x!).
+                        Matrix4x4 l2w = smr.transform.localToWorldMatrix;
 
                         if (subMeshIndex >= 0 && subMeshIndex < tempMesh.subMeshCount)
                         {
@@ -1135,6 +1141,7 @@ namespace VrcRadialMenuStudio
                                     int vIdx = tris[i];
                                     if (vIdx < 0 || vIdx >= verts.Length) continue;
                                     float y = l2w.MultiplyPoint3x4(verts[vIdx]).y;
+                                    if (float.IsNaN(y) || float.IsInfinity(y)) continue;
                                     if (y < lo) lo = y;
                                     if (y > hi) hi = y;
                                 }
@@ -1147,6 +1154,7 @@ namespace VrcRadialMenuStudio
                             for (int i = 0; i < verts.Length; i += step)
                             {
                                 float y = l2w.MultiplyPoint3x4(verts[i]).y;
+                                if (float.IsNaN(y) || float.IsInfinity(y)) continue;
                                 if (y < lo) lo = y;
                                 if (y > hi) hi = y;
                             }

@@ -2,6 +2,11 @@
 
 All notable changes to **Fuwakie VRC Radial Menu Studio** are documented in this file.
 
+## [1.2.15] - 2026-12-23
+### Fixed
+- **Fixed dissolve cut-line bounds on outfits with non-unit transform scale:** Updated `BakeMesh(..., useScale: true)` world-space Y bounds calculation to use `localToWorldMatrix` (and ignore `NaN`/`Infinity` vertices), preventing outfits exported with `0.01` scale from inflating bounds by 100× and skipping the dissolve animation instantaneously.
+- **Hardened asset folder creation in fresh projects:** Ensured existing on-disk folders are imported synchronously into Unity's AssetDatabase before calling `CreateFolder`, and registered the noise texture directory before writing assets, preventing duplicate numbered folders (`Name 1`, `Name 2`) and `Parent directory must exist` errors.
+
 ## [1.2.14] - 2026-12-22
 ### Fixed
 - **Accurate standalone Fuwakie conflict detection:** Updated external effect detection to check all current Modular Avatar / VRCFury installer and VFX names strictly within the active avatar's folder (full-avatar dissolve is never flagged), preventing false negatives and cross-avatar matches.

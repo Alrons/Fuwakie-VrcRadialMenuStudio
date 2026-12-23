@@ -1271,12 +1271,15 @@ namespace VrcRadialMenuStudio
                                 var verts = tempMesh.vertices;
                                 if (verts != null && verts.Length > 0)
                                 {
-                                    // BakeMesh(..., useScale: true) уже учитывает lossyScale трансформа, поэтому применяем только position + rotation!
-                                    Matrix4x4 l2w = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                                    // Unity BakeMesh(..., useScale: true) делит вершины на smr.transform.lossyScale, чтобы результат
+                                    // совпадал с локальным пространством smr.transform — поэтому перевод в мировые координаты
+                                    // ОБЯЗАН использовать smr.transform.localToWorldMatrix (иначе меши со scale=0.01 раздуваются в 100x!).
+                                    Matrix4x4 l2w = smr.transform.localToWorldMatrix;
                                     int step = Math.Max(1, verts.Length / 800);
                                     for (int i = 0; i < verts.Length; i += step)
                                     {
                                         float y = l2w.MultiplyPoint3x4(verts[i]).y;
+                                        if (float.IsNaN(y) || float.IsInfinity(y)) continue;
                                         if (y < minY) minY = y;
                                         if (y > maxY) maxY = y;
                                         samples++;
