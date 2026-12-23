@@ -78,7 +78,17 @@ namespace VrcRadialMenuStudio
             {
                 string next = current + "/" + parts[i];
                 if (!AssetDatabase.IsValidFolder(next))
-                    AssetDatabase.CreateFolder(current, parts[i]);
+                {
+                    string fullNext = Path.GetFullPath(next);
+                    if (Directory.Exists(fullNext))
+                    {
+                        AssetDatabase.ImportAsset(next, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                        if (!AssetDatabase.IsValidFolder(next))
+                            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                    }
+                    if (!AssetDatabase.IsValidFolder(next))
+                        AssetDatabase.CreateFolder(current, parts[i]);
+                }
                 current = next;
             }
             return assetPath;
